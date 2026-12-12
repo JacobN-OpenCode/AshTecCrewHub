@@ -15,16 +15,23 @@ import {
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 
 const DEFS: SlackFieldDef[] = [
-  { id: 'XfPOS', label: 'Crew positions', type: 'tags' },
+  { id: 'XfDEPT', label: 'AshTec Department', type: 'text' },
+  { id: 'XfCREW', label: 'Crew positions', type: 'tags' },
   { id: 'XfYEAR', label: 'Year group', type: 'options_list', possible_values: ['Year 11', 'Year 12', 'Staff'] },
   { id: 'XfSINCE', label: 'With the crew since', type: 'date' },
 ];
 
-const VALUES = { positions: ['Lighting', 'Sound'], year: 'Year 12', crewSince: '2024-09-01' };
+const VALUES = {
+  positions: ['Lighting', 'Sound'],
+  crewPositions: ['Stage Left', 'Lighting'],
+  year: 'Year 12',
+  crewSince: '2024-09-01',
+};
 
 test('Slack fields are recognised by their label, not by a hard-coded id', () => {
   const matched = matchProfileFields(DEFS);
-  assert.equal(matched.positions?.id, 'XfPOS');
+  assert.equal(matched.positions?.id, 'XfDEPT');
+  assert.equal(matched.crewPositions?.id, 'XfCREW');
   assert.equal(matched.year?.id, 'XfYEAR');
   assert.equal(matched.crewSince?.id, 'XfSINCE');
 });
@@ -55,6 +62,21 @@ test('a workspace "Department" field is used for positions', () => {
   assert.equal(matched.positions?.id, 'XfDEPT');
 });
 
+test('all assigned roles go to Crew positions, the Settings pick to Department', () => {
+  const defs: SlackFieldDef[] = [
+    { id: 'XfD', label: 'AshTec Department', type: 'text' },
+    { id: 'XfC', label: 'Crew positions', type: 'text' },
+  ];
+  const fields = buildProfileFields(defs, {
+    positions: ['Stage Right'],
+    crewPositions: ['Stage Left', 'Lighting', 'Sound'],
+    year: '',
+    crewSince: '',
+  })!;
+  assert.equal(fields.XfD.value, 'Stage Right', 'the one chosen in Settings is the department');
+  assert.equal(fields.XfC.value, 'Stage Left, Lighting, Sound', 'every assigned role is listed');
+});
+
 test('a differently-named workspace field can be mapped with SLACK_PROFILE_MAP', () => {
   const defs: SlackFieldDef[] = [{ id: 'XfX', label: 'Skills / dept', type: 'text' }];
   const matched = matchProfileFields(defs, { positions: 'Skills / dept' });
@@ -63,7 +85,8 @@ test('a differently-named workspace field can be mapped with SLACK_PROFILE_MAP',
 
 test('values are shaped for the field type Slack declared', () => {
   const fields = buildProfileFields(DEFS, VALUES)!;
-  assert.deepEqual(fields.XfPOS, { value: ['Lighting', 'Sound'], alt: '' }, 'tags take an array');
+  assert.equal(fields.XfDEPT.value, 'Lighting, Sound', 'the Settings pick is a joined text');
+  assert.deepEqual(fields.XfCREW, { value: ['Stage Left', 'Lighting'], alt: '' }, 'tags take an array');
   assert.equal(fields.XfYEAR.value, 'Year 12');
   assert.equal(fields.XfSINCE.value, '2024-09-01', 'date is the raw day');
 });
@@ -78,7 +101,7 @@ test('an options_list never gets a value it does not offer', () => {
 
 test('a text field gets positions joined, not an array', () => {
   const defs: SlackFieldDef[] = [{ id: 'XfP', label: 'Positions', type: 'text' }];
-  const fields = buildProfileFields(defs, VALUES)!;
+  const fields = buildProfileFields(defs, { ...VALUES, crewPositions: [] })!;
   assert.equal(fields.XfP.value, 'Lighting, Sound');
 });
 

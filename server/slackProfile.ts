@@ -76,6 +76,7 @@ type MemberRow = {
   schoolEmail: string;
   year: string;
   positions: string[] | null;
+  roles: string[] | null;
   crewSince: string | null;
   slackUserId: string;
   slackTokenEnc: string;
@@ -133,7 +134,7 @@ export async function syncMemberToSlack(
   if (!slackSyncConfigured()) return;
   try {
     const { rows } = await db().query(
-      `SELECT "id", "schoolEmail", "year", "positions", "crewSince", "slackUserId", "slackTokenEnc"
+      `SELECT "id", "schoolEmail", "year", "positions", "roles", "crewSince", "slackUserId", "slackTokenEnc"
          FROM "CrewMembers" WHERE "id" = $1`,
       [memberId],
     );
@@ -149,7 +150,9 @@ export async function syncMemberToSlack(
     if (!defs.length) return;
 
     const values: ProfileValues = {
+      // Settings' pick, and every role an admin assigned (the Stage Layout data).
       positions: member.positions ?? [],
+      crewPositions: member.roles ?? [],
       year: member.year ?? '',
       crewSince: member.crewSince ?? '',
     };
@@ -161,7 +164,8 @@ export async function syncMemberToSlack(
         console.warn(
           `[slack-profile] nothing matched for ${member.schoolEmail}: ` +
           `${defs.length} field definitions, year=${JSON.stringify(values.year)} ` +
-          `positions=${JSON.stringify(values.positions)} since=${JSON.stringify(values.crewSince)}`,
+          `positions=${JSON.stringify(values.positions)} crew=${JSON.stringify(values.crewPositions)} ` +
+          `since=${JSON.stringify(values.crewSince)}`,
         );
       }
       return;

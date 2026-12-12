@@ -28,11 +28,14 @@ export type SlackFieldDef = {
 };
 
 /** The crew fields we mirror into Slack, in display order. */
-export type ProfileFieldKey = 'positions' | 'year' | 'crewSince';
+export type ProfileFieldKey = 'positions' | 'crewPositions' | 'year' | 'crewSince';
 
 /** Values taken from a CrewMembers row. */
 export type ProfileValues = {
+  /** What the member picked in Settings: their main department. */
   positions: string[];
+  /** Every role an admin assigned them (the Stage Layout's source). */
+  crewPositions?: string[];
   year: string;
   crewSince: string;
 };
@@ -43,6 +46,10 @@ export type ProfileValues = {
  * "YEAR GROUP" all match.
  */
 export const LABEL_MATCHERS: Record<ProfileFieldKey, RegExp> = {
+  // "Crew positions" lists everything the Stage Layout knows about: the roles an
+  // admin assigned, which can be several.
+  crewPositions: /\b(crew positions?|all positions?|roles?)\b/,
+  // "Department" is the one they chose in Settings.
   positions: /\b(positions?|departments?|specialisms?|disciplines?|(crew|tech|stage) roles?|what i do)\b/,
   year: /\b(year group|school year|year|grade)\b/,
   crewSince: /\b(since|started|start date|joined|join date|member since|with the crew)\b/,
@@ -56,8 +63,12 @@ export const LABEL_MATCHERS: Record<ProfileFieldKey, RegExp> = {
 const PREFERRED_LABELS: Record<ProfileFieldKey, string[]> = {
   crewSince: ['joined', 'with the crew', 'member since', 'crew since'],
   positions: ['department', 'position', 'position'],
+  crewPositions: ['crew positions', 'all positions', 'roles'],
   year: ['year group', 'school year'],
 };
+
+/** The order keys are claimed in, so "Crew positions" is not eaten by "Position". */
+const KEY_ORDER: ProfileFieldKey[] = ['crewSince', 'year', 'crewPositions', 'positions'];
 
 const normaliseLabel = (s: string) =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -80,14 +91,14 @@ export function matchProfileFields(
   };
 
   // Explicit env overrides win, so a differently-named field still works.
-  for (const k of ['crewSince', 'year', 'positions'] as ProfileFieldKey[]) {
+  for (const k of KEY_ORDER) {
     const want = overrides[k];
     if (!want) continue;
     const hit = byLabel(want) ?? defs.find((d) => normaliseLabel(d.label).includes(normaliseLabel(want)) && !taken.has(d.id));
     if (hit) { out[k] = hit; taken.add(hit.id); }
   }
 
-  for (const k of ['crewSince', 'year', 'positions'] as ProfileFieldKey[]) {
+  for (const k of KEY_ORDER) {
     if (out[k]) continue;
     const hits = defs.filter((d) => !taken.has(d.id) && LABEL_MATCHERS[k].test(normaliseLabel(d.label)));
     const preferred = hits.find((d) =>
@@ -123,8 +134,9 @@ function shapeValue(def: SlackFieldDef, key: ProfileFieldKey, values: ProfileVal
     return { value: year, alt: '' };
   }
 
-  // positions
-  const list = values.positions.map((p) => p.trim()).filter(Boolean);
+  // positions and crew positions
+  const source = key === 'crewPositions' ? (values.crewPositions ?? []) : values.positions;
+  const list = source.map((p) => p.trim()).filter(Boolean);
   if (!list.length) return null;
   if (def.type === 'tags') return { value: list, alt: '' };
   if (def.type === 'options_list') {
