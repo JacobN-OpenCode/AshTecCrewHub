@@ -40,6 +40,7 @@ import { zite } from '#db';
 import * as rateLimit from './rateLimit.js';
 import type { EndpointConfig } from './backend.js';
 import { openLiveShow, loadLiveShowScenes, loadLiveShowMessages, mapLiveShow } from '../src/lib/liveShow.js';
+import { effectivePermissions, hasPermission } from '../src/lib/permissions.js';
 
 type AnyEndpoint = EndpointConfig<any, any, any, any> & { name: string };
 type Endpoints = Map<string, AnyEndpoint>;
@@ -65,7 +66,14 @@ function sameHash(a: string, b: string) {
 }
 
 /** Which key is making the call in flight, so the tools know who they act as. */
-type KeyInfo = { name: string; id: string; memberId: string };
+type KeyInfo = {
+  name: string;
+  id: string;
+  memberId: string;
+  allowActAs?: boolean;
+  actAsSlackUserId?: string;
+  actAsSlackTeamId?: string;
+};
 const currentKey = new AsyncLocalStorage<KeyInfo>();
 
 /**
@@ -80,7 +88,9 @@ async function matchKey(req: Request): Promise<KeyInfo | null> {
   if (!given) return null;
 
   const env = token();
-  if (env && timingSafeEqual(digest(given), digest(env))) return { name: 'environment token', id: '', memberId: '' };
+  if (env && timingSafeEqual(digest(given), digest(env))) {
+    return { name: 'environment token', id: '', memberId: '', allowActAs: false };
+  }
 
   let keys: any[] = [];
   try {
@@ -95,7 +105,12 @@ async function matchKey(req: Request): Promise<KeyInfo | null> {
     if (!sameHash(hash, stored)) continue;
     // Awaited, so the admin tab shows the use it just had rather than trailing one call behind.
     await zite.mcpKeys.update({ id: String(k.id), record: { lastUsedAt: new Date().toISOString() } }).catch(() => {});
-    return { name: String(k.name ?? 'unnamed key'), id: String(k.id), memberId: String(k.memberId ?? '') };
+    return {
+      name: String(k.name ?? 'unnamed key'),
+      id: String(k.id),
+      memberId: String(k.memberId ?? ''),
+      allowActAs: !!(k as unknown as { allowActAs?: boolean }).allowActAs,
+    };
   }
   return null;
 }
@@ -129,26 +144,87 @@ async function logCall(keyName: string, method: string, tool: string, ok: boolea
   }
 }
 
-const actorCache = new Map<string, { id: string; email: string; name: string }>();
+type Actor = {
+  id: string;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  isMaintainer: boolean;
+  isStaff: boolean;
+  memberType: string;
+  year: string;
+  roles: string[];
+  permissions: unknown;
+};
+
+const actorCache = new Map<string, Actor>();
+
+const appBase = () => (process.env.APP_URL ?? '').replace(/\/+$/, '');
+
+/** Where a Slack user goes to prove which crew account is theirs. */
+export function linkUrl() {
+  return `${appBase()}/api/auth/slack/start?mode=login&callbackURL=${encodeURIComponent('/profile?slack=linked')}`;
+}
+
+function actorFromRow(row: any): Actor {
+  const memberType = String(row.memberType ?? '');
+  const year = String(row.year ?? '');
+  return {
+    id: String(row.id),
+    email: String(row.schoolEmail ?? ''),
+    name: `${row.firstName ?? ''} ${row.lastName ?? ''}`.trim() || 'Crew member',
+    isAdmin: !!row.isAdmin,
+    isMaintainer: !!row.isMaintainer,
+    isStaff: memberType !== 'Contractor' && (memberType === 'Teacher' || year === 'Staff'),
+    memberType,
+    year,
+    roles: Array.isArray(row.roles) ? row.roles : [],
+    permissions: row.permissions ?? {},
+  };
+}
 
 /**
- * The admin this call runs as: the member the key belongs to, else MCP_EMAIL,
- * else the first admin. Cached per member, so a key made by one admin never
- * borrows another admin's name.
+ * The person this call runs as.
+ *
+ * For a trusted service key (Tabby), it is the crew member linked to the
+ * X-Tabby-Slack-User header, so the crew hub's own requireAdmin/requireMember
+ * checks apply to that person. For ordinary keys it is the key's owner, else
+ * MCP_EMAIL, else the first admin, exactly as before.
  */
-async function actor() {
+async function actor(): Promise<Actor> {
   const key = currentKey.getStore();
+  const actAs = (key?.actAsSlackUserId ?? '').trim();
+
+  // Not cached: unlinking or a role change must take effect on the next call.
+  if (actAs) {
+    const team = (key?.actAsSlackTeamId ?? '').trim();
+    const query =
+      'SELECT "id", "schoolEmail", "firstName", "lastName", "isAdmin", "isMaintainer", "memberType", "year", "roles", "permissions"' +
+      ' FROM "CrewMembers"' +
+      ' WHERE "slackUserId" = $1' +
+      (team ? ' AND "slackTeamId" = $2' : '') +
+      ' AND "isPreviewAccount" = false LIMIT 1';
+    const { rows } = await zite.sql({ query, params: team ? [actAs, team] : [actAs] });
+    const row = rows[0];
+    if (!row) {
+      throw new Error(`LINK_REQUIRED|Link your Slack account to the crew hub first: ${linkUrl()}`);
+    }
+    return actorFromRow(row);
+  }
+
   const byId = (key?.memberId ?? '').trim();
   const wanted = (process.env.MCP_EMAIL ?? '').trim();
   const cacheKey = byId ? `id:${byId}` : `env:${wanted.toLowerCase()}`;
   const hit = actorCache.get(cacheKey);
   if (hit) return hit;
 
+  const fields =
+    '"id", "schoolEmail", "firstName", "lastName", "isAdmin", "isMaintainer", "memberType", "year", "roles", "permissions"';
   const query = byId
-    ? 'SELECT "id", "schoolEmail", "firstName", "lastName" FROM "CrewMembers" WHERE "id" = $1 AND "isAdmin" = true LIMIT 1'
+    ? `SELECT ${fields} FROM "CrewMembers" WHERE "id" = $1 AND "isAdmin" = true LIMIT 1`
     : wanted
-      ? 'SELECT "id", "schoolEmail", "firstName", "lastName" FROM "CrewMembers" WHERE lower("schoolEmail") = lower($1) AND "isAdmin" = true LIMIT 1'
-      : 'SELECT "id", "schoolEmail", "firstName", "lastName" FROM "CrewMembers" WHERE "isAdmin" = true AND "isPreviewAccount" = false ORDER BY "createdAt" LIMIT 1';
+      ? `SELECT ${fields} FROM "CrewMembers" WHERE lower("schoolEmail") = lower($1) AND "isAdmin" = true LIMIT 1`
+      : `SELECT ${fields} FROM "CrewMembers" WHERE "isAdmin" = true AND "isPreviewAccount" = false ORDER BY "createdAt" LIMIT 1`;
   const { rows } = await zite.sql({ query, params: byId ? [byId] : wanted ? [wanted] : [] });
   const row = rows[0];
   if (!row) {
@@ -160,11 +236,7 @@ async function actor() {
           : 'No admin exists yet, so there is nobody for the tools to run as.',
     );
   }
-  const found = {
-    id: String(row.id),
-    email: String(row.schoolEmail ?? ''),
-    name: `${row.firstName ?? ''} ${row.lastName ?? ''}`.trim() || 'Admin',
-  };
+  const found = actorFromRow(row);
   actorCache.set(cacheKey, found);
   return found;
 }
@@ -194,6 +266,84 @@ async function describeLiveShow(show: Awaited<ReturnType<typeof openLiveShow>>) 
 }
 
 const TOOLS = [
+  {
+    name: 'whoami',
+    description:
+      'Who this Slack user is in the crew hub: their linked account, year, roles, admin/staff status and effective permissions. Call it first when you need to know what they are allowed to do.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: async () => {
+      const key = currentKey.getStore();
+      const actAs = (key?.actAsSlackUserId ?? '').trim();
+      if (!actAs) {
+        return {
+          linked: false,
+          reason: 'no_slack_identity',
+          linkUrl: linkUrl(),
+          help: `Link your Slack account from ${appBase() || 'the crew hub'}.`,
+        };
+      }
+
+      const team = (key?.actAsSlackTeamId ?? '').trim();
+      const query =
+        'SELECT "id", "firstName", "lastName", "isAdmin", "isMaintainer", "memberType", "year", "roles", "permissions"' +
+        ' FROM "CrewMembers"' +
+        ' WHERE "slackUserId" = $1' +
+        (team ? ' AND "slackTeamId" = $2' : '') +
+        ' AND "isPreviewAccount" = false LIMIT 1';
+      const { rows } = await zite.sql({ query, params: team ? [actAs, team] : [actAs] });
+      const row = rows[0];
+      if (!row) {
+        return {
+          linked: false,
+          reason: 'not_linked',
+          linkUrl: linkUrl(),
+          help: `If Slack says your email does not match, sign in at ${appBase()}/signin with your school email, then open Settings -> Connect Slack.`,
+        };
+      }
+
+      const memberType = String(row.memberType ?? '');
+      const year = String(row.year ?? '');
+      const permissions = effectivePermissions({
+        isAdmin: !!row.isAdmin,
+        memberType,
+        permissions: row.permissions ?? {},
+      } as never);
+      return {
+        linked: true,
+        id: String(row.id),
+        name: `${row.firstName ?? ''} ${row.lastName ?? ''}`.trim() || 'Crew member',
+        year,
+        memberType,
+        roles: Array.isArray(row.roles) ? row.roles : [],
+        isAdmin: !!row.isAdmin,
+        isMaintainer: !!row.isMaintainer,
+        isStaff: memberType !== 'Contractor' && (memberType === 'Teacher' || year === 'Staff'),
+        permissions: [...permissions],
+        linkUrl: linkUrl(),
+      };
+    },
+  },
+  {
+    name: 'my_schedule',
+    description:
+      'This member’s own upcoming events, clashes and open rota slots from the crew schedule. Hidden events are filtered out.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: async (byName: Endpoints) => {
+      const r: any = await call(byName, 'getSchedule', {});
+      return {
+        today: r?.today ?? '',
+        events: (r?.events ?? []).slice(0, 25),
+        clashes: r?.clashes ?? [],
+        openRotaSlots: (r?.rotas ?? []).filter((slot: any) => !slot.signedUp).slice(0, 10),
+      };
+    },
+  },
+  {
+    name: 'my_tickets',
+    description: 'The support tickets this member raised, with status and whether they are still editable.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: async (byName: Endpoints) => call(byName, 'memberGetMyTickets', {}),
+  },
   {
     name: 'crew_hub_overview',
     description:
@@ -235,11 +385,26 @@ const TOOLS = [
   },
   {
     name: 'list_sessions',
-    description: 'Every session on the schedule that can be checked in to: shows, rehearsals and club sessions, with dates and types.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    run: async (byName: Endpoints) => {
+    description:
+      'Upcoming sessions on the schedule that can be checked in to: shows, rehearsals and club sessions, with dates and types. Past sessions are left out unless includePast is true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includePast: {
+          type: 'boolean',
+          description: 'Include sessions that have already happened. Default false.',
+        },
+      },
+      additionalProperties: false,
+    },
+    run: async (byName: Endpoints, args: any) => {
       const r: any = await call(byName, 'adminGetRegister', {});
-      return { sessions: r?.events ?? [], openSession: r?.openSession ?? null };
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const sessions = ((r?.events ?? []) as any[]).filter(
+        (e) => args?.includePast || !e.date || e.date >= today,
+      );
+      return { sessions, openSession: r?.openSession ?? null, today };
     },
   },
   {
@@ -303,6 +468,10 @@ const TOOLS = [
       additionalProperties: false,
     },
     run: async (_byName: Endpoints, args: any) => {
+      const me = await actor();
+      if (!hasPermission(me as never, 'members.view')) {
+        throw new Error('You do not have permission to view member profiles.');
+      }
       const q = String(args.query ?? '').trim().toLowerCase();
       if (q.length < 2) throw new Error('Give at least two letters to search for.');
       const { records } = await zite.crewMembers.findAll({ limit: 2000 });
@@ -783,6 +952,17 @@ export function mountMcp(app: Express, byName: Endpoints) {
       res.setHeader('WWW-Authenticate', 'Bearer realm="ashtec-crew-hub"');
       return res.status(401).json({ error: 'Send Authorization: Bearer <key>. Copy it from Admin -> MCP.' });
     }
+    if (key.allowActAs) {
+      const actAs = String(req.header('x-tabby-slack-user') ?? '').trim();
+      const team = String(req.header('x-tabby-slack-team') ?? '').trim();
+      if (actAs) {
+        if (!/^[UW][A-Z0-9]{2,}$/.test(actAs)) {
+          return res.status(400).json({ error: 'Invalid X-Tabby-Slack-User.' });
+        }
+        key.actAsSlackUserId = actAs;
+        key.actAsSlackTeamId = team;
+      }
+    }
     if (req.method === 'GET' || req.method === 'DELETE') {
       // Enough of a handshake for clients that probe the URL before posting.
       return res.status(405).json({ error: 'This MCP server takes JSON-RPC over POST /mcp.' });
@@ -791,6 +971,14 @@ export function mountMcp(app: Express, byName: Endpoints) {
       const started = Date.now();
       const method = String(req.body?.method ?? '');
       const tool = method === 'tools/call' ? String(req.body?.params?.name ?? '') : '';
+      // A trusted service key must name the person it is acting for. whoami is
+      // the one tool that works without one, so an unlinked user can be told
+      // how to link instead of quietly borrowing the key owner's admin rights.
+      if (key.allowActAs && method === 'tools/call' && tool !== 'whoami' && !key.actAsSlackUserId) {
+        return res.status(403).json({
+          error: `This key acts only for a linked Slack user. Send X-Tabby-Slack-User, or call whoami first. ${linkUrl()}`,
+        });
+      }
       const out = await handle(byName, req, key);
       if (method && method !== 'ping') {
         const message = (out as any)?.error?.message ?? '';

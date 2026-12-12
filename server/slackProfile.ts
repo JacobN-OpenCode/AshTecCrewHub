@@ -103,6 +103,38 @@ export async function storeSlackLink(
   );
 }
 
+/**
+ * The token that actually performs profile writes.
+ *
+ * Slack only lets a token change profile *details* when its owner outranks the
+ * person being changed, so a member's own token cannot fill their fields (it
+ * returns ok and silently drops them). One admin/owner token, writing with the
+ * `user` parameter, can do it for everyone. That token comes from
+ * SLACK_PROFILE_ADMIN_TOKEN when set, otherwise from the first linked admin.
+ */
+let adminTok: { token: string; userId: string; at: number } | null = null;
+
+async function profileWriteToken(): Promise<{ token: string; userId: string } | null> {
+  if (adminTok && Date.now() - adminTok.at < 5 * 60_000) return adminTok;
+
+  const envTok = process.env.SLACK_PROFILE_ADMIN_TOKEN?.trim();
+  if (envTok) {
+    adminTok = { token: envTok, userId: (process.env.SLACK_PROFILE_ADMIN_USER_ID ?? '').trim(), at: Date.now() };
+    return adminTok;
+  }
+
+  const { rows } = await db().query(
+    `SELECT "slackUserId", "slackTokenEnc" FROM "CrewMembers"
+      WHERE "isAdmin" = true AND length("slackTokenEnc") > 0 AND length("slackUserId") > 0
+      ORDER BY "slackLinkedAt" NULLS LAST LIMIT 1`,
+  );
+  const row = rows[0];
+  const token = decryptSlackToken(row?.slackTokenEnc);
+  if (!token) return null;
+  adminTok = { token, userId: String(row.slackUserId), at: Date.now() };
+  return adminTok;
+}
+
 /** The Slack id for an email, caching the answer on the crew row. */
 async function resolveSlackUserId(member: MemberRow): Promise<string> {
   if (member.slackUserId) return member.slackUserId;
@@ -174,14 +206,18 @@ export async function syncMemberToSlack(
     const userId = await resolveSlackUserId(member);
     if (!userId) return;
 
-    // A user token may only edit its own profile, which is exactly what we want.
+    // One admin token writes for everybody; `user` says whose profile it is.
+    const writer = (await profileWriteToken()) ?? { token, userId: '' };
+    const payload: Record<string, unknown> = { profile: { fields } };
+    if (writer.userId && writer.userId !== userId) payload.user = userId;
+
     const res = await fetch(`${API}/users.profile.set`, {
       method: 'POST',
       headers: {
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${writer.token}`,
         'content-type': 'application/json; charset=utf-8',
       },
-      body: JSON.stringify({ profile: { fields } }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const body = (await res.json()) as { ok?: boolean; error?: string };
@@ -197,4 +233,23 @@ export async function syncMemberToSlack(
 export function syncMemberToSlackLater(memberId: string): void {
   if (!slackSyncConfigured() || !memberId) return;
   void syncMemberToSlack(memberId);
+}
+
+/**
+ * Reconcile every linked member. Called once at boot and every few hours so a
+ * member who has not opened Settings still gets the current mapping, and so a
+ * mapping/field change repairs everyone without asking them to save.
+ */
+export async function syncAllLinkedMembers(): Promise<number> {
+  if (!slackSyncConfigured()) return 0;
+  try {
+    const { rows } = await db().query(
+      `SELECT "id" FROM "CrewMembers" WHERE length("slackUserId") > 0 AND "isPreviewAccount" = false`,
+    );
+    for (const row of rows) await syncMemberToSlack(String(row.id));
+    return rows.length;
+  } catch (err) {
+    console.warn('[slack-profile] bulk sync error:', (err as Error).message);
+    return 0;
+  }
 }

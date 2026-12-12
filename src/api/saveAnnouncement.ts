@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint } from '#backend';
 import { zite } from '#db';
-import { requireAdmin, mapMember } from '../lib/server';
+import { requireMember, assertPermission, mapMember } from '../lib/server';
 import { notifyAnnouncement } from '../../server/notify';
 
 /**
@@ -22,7 +22,9 @@ export default createEndpoint({
   }),
   outputSchema: z.object({ ok: z.boolean(), id: z.string() }),
   execute: async ({ context, input }) => {
-    const me = await requireAdmin(context.user.email);
+    const me = await requireMember(context.user.email);
+    // Admins always hold this; an admin can also grant it to someone else.
+    assertPermission(me, 'announce.post');
     if (input.remove) {
       if (!input.id) throw new Error('Nothing to remove.');
       await zite.announcements.delete({ id: input.id });

@@ -34,6 +34,7 @@ import {
 } from './auth.js';
 import { catLogin, credentialEmail } from './catLogin.js';
 import { registerSlackAuth } from './slackAuth.js';
+import { syncAllLinkedMembers } from './slackProfile.js';
 import { verifyCalendarToken, buildMemberFeed, buildPublicFeed, upcomingCalls } from './calendar.js';
 import * as rateLimit from './rateLimit.js';
 import { logRequest, logPageView, setViewDuration, pruneActivity } from './activityLog.js';
@@ -580,6 +581,11 @@ setInterval(() => {
   void pruneNotificationHistory().catch(() => {});
 }, 3_600_000).unref();
 setInterval(() => rateLimit.gc(), 60 * 60 * 1000).unref();
+
+// Slack profile reconcile: shortly after boot (so a mapping change repairs
+// everyone without them saving), then every six hours. Fail-soft by design.
+setTimeout(() => void syncAllLinkedMembers(), 15_000).unref();
+setInterval(() => void syncAllLinkedMembers(), 6 * 60 * 60 * 1000).unref();
 
 // A rejected promise floating somewhere is exactly the kind of failure a member
 // would otherwise only notice by hitting a broken screen. Report it (once per

@@ -1018,6 +1018,10 @@ CREATE TABLE IF NOT EXISTS "McpKeys" (
   "prefix"     text NOT NULL DEFAULT '',
   "tokenHash"  text NOT NULL DEFAULT '',
   "enabled"    boolean NOT NULL DEFAULT true,
+  -- Trusted service keys (Tabby) may act as the linked Slack user named in
+  -- X-Tabby-Slack-User, so the crew hub's own permission checks apply to that
+  -- person instead of to the key's owner.
+  "allowActAs" boolean NOT NULL DEFAULT false,
   "createdBy"  uuid,
   "memberId"   uuid,
   "createdAt"  timestamptz NOT NULL DEFAULT now(),
@@ -1029,6 +1033,8 @@ CREATE INDEX IF NOT EXISTS "McpKeys_hash_idx" ON "McpKeys" ("tokenHash");
 ALTER TABLE "McpKeys" ADD COLUMN IF NOT EXISTS "updatedAt" timestamptz NOT NULL DEFAULT now();
 -- Which crew member a key acts as. Empty falls back to MCP_EMAIL, then the first admin.
 ALTER TABLE "McpKeys" ADD COLUMN IF NOT EXISTS "memberId" uuid;
+-- Tabby can act as the linked Slack user in X-Tabby-Slack-User. Off by default.
+ALTER TABLE "McpKeys" ADD COLUMN IF NOT EXISTS "allowActAs" boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS "McpCallLog" (
   "id"        uuid PRIMARY KEY,

@@ -95,8 +95,8 @@ test('an options_list never gets a value it does not offer', () => {
   const defs: SlackFieldDef[] = [{ id: 'XfY', label: 'Year group', type: 'options_list', possible_values: ['Year 12'] }];
   const ok = buildProfileFields(defs, { ...VALUES, year: 'Year 12' })!;
   assert.equal(ok.XfY.value, 'Year 12');
-  const bad = buildProfileFields(defs, { ...VALUES, year: 'Year 99' });
-  assert.equal(bad, null, 'no valid option means no write at all');
+  const bad = buildProfileFields(defs, { ...VALUES, year: 'Year 99' })!;
+  assert.equal(bad.XfY.value, '', 'an option the field does not offer clears rather than lies');
 });
 
 test('a text field gets positions joined, not an array', () => {
@@ -105,9 +105,20 @@ test('a text field gets positions joined, not an array', () => {
   assert.equal(fields.XfP.value, 'Lighting, Sound');
 });
 
-test('empty values mean nothing to write', () => {
-  assert.equal(buildProfileFields(DEFS, { positions: [], year: '', crewSince: '' }), null);
-  assert.equal(buildProfileFields([], VALUES), null);
+test('an empty value clears the field, because the hub is the source', () => {
+  const fields = buildProfileFields(DEFS, { positions: [], crewPositions: [], year: '', crewSince: '' })!;
+  assert.equal(fields.XfDEPT.value, '', 'department is cleared');
+  assert.deepEqual(fields.XfCREW.value, [], 'tags are emptied');
+  assert.equal(fields.XfYEAR.value, '');
+  assert.equal(fields.XfSINCE, undefined, 'a date is left alone when there is none');
+  assert.equal(buildProfileFields([], VALUES), null, 'no matching field means no call');
+});
+
+test('one admin token writes for everyone, with the user parameter', () => {
+  const src = read('server/slackProfile.ts');
+  assert.match(src, /profileWriteToken/, 'a single write token is resolved');
+  assert.match(src, /payload\.user = userId/, 'the target user is named in the call');
+  assert.match(src, /syncAllLinkedMembers/, 'the whole workspace can be reconciled');
 });
 
 test('SLACK_PROFILE_MAP survives rubbish', () => {

@@ -125,11 +125,13 @@ function shapeValue(def: SlackFieldDef, key: ProfileFieldKey, values: ProfileVal
   }
   if (key === 'year') {
     const year = values.year.trim();
-    if (!year) return null;
+    // An empty value is written as empty so a stale year is cleared: the hub is
+    // the source, so "no year here" means "no year in Slack" too.
+    if (!year) return { value: '', alt: '' };
     if (def.type === 'options_list') {
       const allowed = def.possible_values ?? [];
       const hit = allowed.find((v) => v.toLowerCase() === year.toLowerCase());
-      return hit ? { value: hit, alt: '' } : null;
+      return hit ? { value: hit, alt: '' } : { value: '', alt: '' };
     }
     return { value: year, alt: '' };
   }
@@ -137,7 +139,7 @@ function shapeValue(def: SlackFieldDef, key: ProfileFieldKey, values: ProfileVal
   // positions and crew positions
   const source = key === 'crewPositions' ? (values.crewPositions ?? []) : values.positions;
   const list = source.map((p) => p.trim()).filter(Boolean);
-  if (!list.length) return null;
+  if (!list.length) return { value: def.type === 'tags' ? [] : '', alt: '' };
   if (def.type === 'tags') return { value: list, alt: '' };
   if (def.type === 'options_list') {
     const allowed = def.possible_values ?? [];
