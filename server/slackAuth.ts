@@ -24,7 +24,7 @@
 import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
 import { db } from './db/index.js';
-import { createSession, setSessionCookie } from './auth.js';
+import { createSession, getRealSessionUser, setSessionCookie } from './auth.js';
 import { storeSlackLink, syncMemberToSlack } from './slackProfile.js';
 
 const STATE_COOKIE = 'crew_slack_state';
@@ -115,7 +115,7 @@ export function registerSlackAuth(app: Express): void {
     res.json({ enabled: slackSignInEnabled() });
   });
 
-  app.get('/api/auth/slack/start', (req, res) => {
+  app.get('/api/auth/slack/start', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!slackSignInEnabled()) {
       return res.status(503).type('html').send(page(
@@ -124,11 +124,18 @@ export function registerSlackAuth(app: Express): void {
         '<p>Use your school email to get a sign-in link instead.</p>',
       ));
     }
-    const next = safeNext(req.query.callbackURL);
+    const mode = req.query.mode === 'link' ? 'link' : 'login';
+    // Linking is a Settings action: you must already be signed in to the hub,
+    // because the Slack account's address is usually NOT the platform address,
+    // so there is nothing to match on.
+    if (mode === 'link' && !(await getRealSessionUser(req))) {
+      return res.redirect(303, '/signin');
+    }
+    const next = safeNext(req.query.callbackURL ?? (mode === 'link' ? '/profile?slack=linked' : '/'));
     // The state ties the callback to this browser, so a link someone else
     // started cannot be completed here.
     const state = crypto.randomBytes(24).toString('base64url');
-    res.cookie(STATE_COOKIE, JSON.stringify({ state, next }), {
+    res.cookie(STATE_COOKIE, JSON.stringify({ state, next, mode }), {
       httpOnly: true,
       sameSite: 'lax',
       secure: appUrl().startsWith('https://'),
@@ -157,10 +164,12 @@ export function registerSlackAuth(app: Express): void {
 
     let expected = '';
     let next = '/';
+    let mode = 'login';
     try {
-      const parsed = rawState ? JSON.parse(decodeURIComponent(rawState)) as { state?: string; next?: string } : {};
+      const parsed = rawState ? JSON.parse(decodeURIComponent(rawState)) as { state?: string; next?: string; mode?: string } : {};
       expected = parsed.state ?? '';
       next = safeNext(parsed.next);
+      mode = parsed.mode === 'link' ? 'link' : 'login';
     } catch { /* fall through to the state mismatch below */ }
 
     const code = String(req.query.code ?? '');
@@ -207,35 +216,49 @@ export function registerSlackAuth(app: Express): void {
         return fail('No email from Slack', 'Slack did not share an email address, so we cannot match it to a crew account.');
       }
 
-      const member = await memberForEmail(email);
-      if (!member) {
-        // The address is shown back so a typo is obvious, but it is not logged:
-        // it is personal data and this page is the member's own eyes only.
-        return fail(
-          'No crew account for that Slack account',
-          `Slack says you are <strong>${email.replace(/[<>&"]/g, '')}</strong>, which is not on the crew list. ` +
-          'Ask a crew admin to add that address, or sign in with your school email.',
-        );
+      // Everything below needs to be linked to a crew row, and the two modes
+      // find that row differently.
+      let member: Awaited<ReturnType<typeof memberForEmail>> = null;
+      if (mode === 'link') {
+        // Bind to whoever is signed in. The Slack address is usually a different
+        // address entirely, so it is stored (not matched) and shown as "Slack email".
+        const sessionUser = await getRealSessionUser(req);
+        if (!sessionUser) {
+          return fail('Sign in first', 'Open Settings, sign in with your school email, then press Connect Slack again.');
+        }
+        member = await memberForEmail(String(sessionUser.email));
+        if (!member) return fail('No crew account', 'The account you are signed in as is not on the crew list.');
+      } else {
+        member = await memberForEmail(email);
+        if (!member) {
+          return fail(
+            'That Slack account is not on the crew list',
+            `Slack says you are <strong>${email.replace(/[<>&"]/g, '')}</strong>, which is not a crew address. ` +
+            'Sign in with your school email, then press <strong>Connect Slack</strong> in Settings to link them.',
+          );
+        }
       }
 
       // Useful once, for pinning SLACK_TEAM_ID, and harmless afterwards.
-      console.log(`[slack-auth] signed in ${member.schoolEmail} from team ${team.id ?? '?'} (${team.name ?? '?'})`);
+      console.log(`[slack-auth] ${mode === 'link' ? 'linked' : 'signed in'} ${member.schoolEmail} from team ${team.id ?? '?'} (${team.name ?? '?'})`);
 
-      // Remember the link, and push their fields into Slack straight away with
-      // the token we just received. Both are best-effort: a Slack hiccup must
-      // never stop the person signing in.
+      // Remember the link (including the Slack address and the token that lets
+      // us write their own fields), then push the fields straight away.
       if (slackUserId) {
         try {
           await storeSlackLink(String(member.id), {
             userId: slackUserId,
             teamId: String(team.id ?? ''),
             userToken,
+            email,
           });
           await syncMemberToSlack(String(member.id), { userToken });
         } catch (err) {
           console.warn('[slack-auth] could not link/sync the profile:', (err as Error).message);
         }
       }
+
+      if (mode === 'link') return res.redirect(303, next);
 
       const session = await createSession(String(member.schoolEmail), {
         userAgent: String(req.headers['user-agent'] ?? '').slice(0, 300),

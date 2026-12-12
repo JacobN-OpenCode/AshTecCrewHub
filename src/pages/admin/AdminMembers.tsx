@@ -10,12 +10,12 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@project/components/ui/alert-dialog';
-import { Crown, Eye, LogIn, Plus, Search, Shield, Trash2, Wrench, X } from 'lucide-react';
+import { Crown, Eye, LogIn, Plus, Search, Shield, Trash2, Wrench, X, MessageSquare } from 'lucide-react';
 import { startPreview } from '../../lib/preview';
 import { startActAs } from '../../lib/actAs';
 import { useMe } from '../../lib/me';
 import { useAdminData, type AdminMember } from '../../lib/useAdminData';
-import { ROLES, YEARS, MEMBER_TYPES } from '../../lib/constants';
+import { ROLES, YEARS, MEMBER_TYPES, SLACK_WORKSPACE_DOMAIN } from '../../lib/constants';
 import { useAppSettings } from '../../lib/appSettings';
 import { pendingForms } from '../../lib/reminders';
 import { useAdminLayout } from '../../lib/uiPrefs';
@@ -151,6 +151,26 @@ export default function AdminMembers() {
         {m.isPreview
           ? <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); startPreview(m.id); }}><Eye className="h-4 w-4 mr-1.5" />Preview as</Button>
           : <RemindButton memberId={m.id} data={data} />}
+        {/* Jacob's idea (Dec 2026): a linked member gets a Slack button beside
+            Log in as, opening their Slack profile in a new tab. */}
+        {m.slackLinked && (
+          <Button
+            size="icon"
+            variant="ghost"
+            title={`Open ${m.firstName} in Slack${m.slackEmail ? ` (${m.slackEmail})` : ''}`}
+            aria-label={`Open ${m.firstName} ${m.lastName} in Slack`}
+            asChild
+          >
+            <a
+              href={`https://${SLACK_WORKSPACE_DOMAIN}.slack.com/team/${m.slackUserId}`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <MessageSquare className="h-4 w-4" />
+            </a>
+          </Button>
+        )}
         {me?.id !== m.id && (
           <Button
             size="icon"

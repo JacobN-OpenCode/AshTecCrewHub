@@ -1179,5 +1179,9 @@ ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackUserId"  text NOT NULL 
 ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackTeamId"  text NOT NULL DEFAULT '';
 ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackTokenEnc" text NOT NULL DEFAULT '';
 ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackLinkedAt" timestamptz;
+-- The address on the Slack account, which is usually a different address to the
+-- one on the crew platform. Stored and shown as "Slack email" so an admin can
+-- tell at a glance which Slack person this is.
+ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackEmail"   text NOT NULL DEFAULT '';
 
 COMMIT;

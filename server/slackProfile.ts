@@ -87,7 +87,7 @@ type MemberRow = {
  */
 export async function storeSlackLink(
   memberId: string,
-  link: { userId: string; teamId: string; userToken: string },
+  link: { userId: string; teamId: string; userToken: string; email?: string },
 ): Promise<void> {
   const enc = encryptSlackToken(link.userToken);
   if (!enc) {
@@ -95,9 +95,10 @@ export async function storeSlackLink(
   }
   await db().query(
     `UPDATE "CrewMembers"
-        SET "slackUserId" = $2, "slackTeamId" = $3, "slackTokenEnc" = $4, "slackLinkedAt" = now()
+        SET "slackUserId" = $2, "slackTeamId" = $3, "slackTokenEnc" = $4, "slackLinkedAt" = now(),
+            "slackEmail" = $5
       WHERE "id" = $1`,
-    [memberId, link.userId, link.teamId, enc ?? ''],
+    [memberId, link.userId, link.teamId, enc ?? '', (link.email ?? '').toLowerCase()],
   );
 }
 

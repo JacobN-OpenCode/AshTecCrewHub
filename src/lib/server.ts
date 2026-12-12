@@ -208,6 +208,11 @@ export const mapMember = (m: CrewMembersRecordType) => ({
   // server/db/index.ts; '' rather than null keeps the client simple.
   positions: (m as unknown as { positions?: string[] }).positions ?? [],
   crewSince: (m as unknown as { crewSince?: string | null }).crewSince ?? '',
+  // Slack link: the id, the address on the Slack account (usually different to
+  // the platform one) and whether a token is stored.
+  slackUserId: (m as unknown as { slackUserId?: string }).slackUserId ?? '',
+  slackEmail: (m as unknown as { slackEmail?: string }).slackEmail ?? '',
+  slackLinked: !!(m as unknown as { slackUserId?: string }).slackUserId,
   // Ticket d1ae2a76 / 09b3e402: '' means "follow the site-wide support email
   // setting"; 'per-ticket' or 'daily' is this member's own choice.
   supportEmailMode: (m as unknown as { supportEmailMode?: string }).supportEmailMode ?? '',

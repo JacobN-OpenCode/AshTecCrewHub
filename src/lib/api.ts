@@ -913,6 +913,13 @@ export type SupportEscalateInputType = NonNullable<_SupportEscalateCfg['inputSch
 export type SupportEscalateOutputType = Awaited<ReturnType<_SupportEscalateCfg['execute']>>;
 export const supportEscalate = createCaller<SupportEscalateInputType, SupportEscalateOutputType>('supportEscalate');
 
+import type { default as _UnlinkSlackEp } from '../api/unlinkSlack';
+
+type _UnlinkSlackCfg = typeof _UnlinkSlackEp;
+export type UnlinkSlackInputType = NonNullable<_UnlinkSlackCfg['inputSchema']> extends { _input: infer I } ? I : Parameters<_UnlinkSlackCfg['execute']>[0]['input'];
+export type UnlinkSlackOutputType = Awaited<ReturnType<_UnlinkSlackCfg['execute']>>;
+export const unlinkSlack = createCaller<UnlinkSlackInputType, UnlinkSlackOutputType>('unlinkSlack');
+
 import type { default as _UpdateMyProfileEp } from '../api/updateMyProfile';
 
 type _UpdateMyProfileCfg = typeof _UpdateMyProfileEp;
@@ -1062,6 +1069,7 @@ export const api = {
   submitSupport,
   supportDigest,
   supportEscalate,
+  unlinkSlack,
   updateMyProfile,
   analyticsLeave,
   analyticsView,

@@ -135,7 +135,16 @@ test('Slack sign-in asks for profile write and stores the link', () => {
 
 test('the schema keeps the Slack link on the member, encrypted', () => {
   const sql = read('server/db/schema.sql');
-  for (const col of ['slackUserId', 'slackTeamId', 'slackTokenEnc', 'slackLinkedAt']) {
+  for (const col of ['slackUserId', 'slackTeamId', 'slackTokenEnc', 'slackLinkedAt', 'slackEmail']) {
     assert.match(sql, new RegExp(`ADD COLUMN IF NOT EXISTS "${col}"`), `${col} must be added`);
   }
+});
+
+test('linking binds to the signed-in member, not to a matching email', () => {
+  const src = read('server/slackAuth.ts');
+  assert.match(src, /mode === 'link'/, 'the start route understands link mode');
+  assert.match(src, /getRealSessionUser\(req\)/, 'linking keys off the current session');
+  assert.match(src, /email,\n\s*\}\);/, 'the Slack address is stored on the link');
+  const api = read('src/api/unlinkSlack.ts');
+  assert.match(api, /slackTokenEnc: ''/, 'disconnecting forgets the token');
 });

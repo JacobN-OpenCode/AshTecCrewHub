@@ -181,7 +181,8 @@ export function SignInPanel({ onSent, callbackURL = '/' }: { onSent?: () => void
             </a>
           </Button>
           <p className="text-center text-xs text-muted-foreground">
-            Uses your ASHTec Slack account, and keeps your Slack profile in step with your crew details.
+            Uses your ASHTec Slack account. If your Slack email is not the one on your crew account, sign in with
+            your school email and press Connect Slack in Settings.
           </p>
         </div>
       )}

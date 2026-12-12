@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import {
   updateMyProfile, getCalendar, getCalendarFeed, getMyCatLoginStatus, setMyAdminSecret, memberGetMyTickets, memberEditTicket,
   saveNotificationPrefs, getNotificationHistory, exportMyData, getSettings, getMySessions, revokeSessions,
-  saveSupportEmailMode,
+  saveSupportEmailMode, unlinkSlack,
   type GetNotificationHistoryOutputType, type GetMySessionsOutputType,
 } from '#api';
 import { logout } from '#auth';
@@ -63,6 +63,24 @@ export default function Profile() {
   const [skillsEditable, setSkillsEditable] = useState(true);
   const [sessions, setSessions] = useState<GetMySessionsOutputType['sessions'] | null>(null);
   const [sessionBusy, setSessionBusy] = useState('');
+  // Slack linking (Jacob's idea, Dec 2026): Connect opens the OAuth hop, which
+  // comes back here with ?slack=linked.
+  const [slackBusy, setSlackBusy] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('slack') === 'linked') {
+      toast.success('Slack connected', { description: 'Your crew details will now keep your Slack profile in step.' });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+  const disconnectSlack = async () => {
+    setSlackBusy(true);
+    try {
+      await unlinkSlack({});
+      await refreshMe();
+      toast.success('Slack disconnected');
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setSlackBusy(false); }
+  };
 
   const loadSessions = useCallback(async () => {
     try { const r = await getMySessions({}); setSessions(r.sessions); }
@@ -422,6 +440,32 @@ export default function Profile() {
             </div>
           ))}
           <p className="text-xs text-muted-foreground">Hiding your email never stops you signing in or receiving important mail.</p>
+        </div>
+
+        {/* Feedback round 2: the devices you are signed in on. */}
+        <div className="border-t pt-5 space-y-3">
+          <div>
+            <h3 className="font-semibold">Slack</h3>
+            <p className="text-sm text-muted-foreground">
+              {me.slackLinked
+                ? 'Linked. Saving your details also updates your Slack profile: positions, year and the date you joined.'
+                : 'Link your Slack account and the hub will keep your Slack profile in step with your crew details. Your Slack address can be different to your school one.'}
+            </p>
+          </div>
+          {me.slackLinked ? (
+            <div className="space-y-2">
+              <p className="text-sm">
+                Slack email: <span className="font-medium">{me.slackEmail || 'not shared'}</span>
+              </p>
+              <Button size="sm" variant="outline" disabled={slackBusy} onClick={() => void disconnectSlack()}>
+                {slackBusy ? 'Disconnecting…' : 'Disconnect Slack'}
+              </Button>
+            </div>
+          ) : (
+            <Button asChild size="sm" variant="outline">
+              <a href="/api/auth/slack/start?mode=link&callbackURL=%2Fprofile%3Fslack%3Dlinked">Connect Slack</a>
+            </Button>
+          )}
         </div>
 
         {/* Feedback round 2: the devices you are signed in on. */}
