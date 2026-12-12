@@ -56,18 +56,59 @@ const page = (title: string, body: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} · AshTec Crew Hub</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300..800&display=swap" rel="stylesheet">
 <style>
-  :root { color-scheme: dark; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px;
-         background:#0c1016; color:#f6f2e9; font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif; }
-  main { max-width:34rem; width:100%; border:1px solid #2a3444; border-radius:16px; padding:28px; background:#151b24; }
-  h1 { font-size:1.35rem; margin:0 0 10px; }
-  p { margin:0 0 12px; color:#a9b4c4; }
-  a, button { color:#f6f2e9; }
-  a.btn { display:inline-block; margin-top:8px; padding:10px 16px; border-radius:999px;
-          background:#ec3750; color:#fff; text-decoration:none; font-weight:600; }
+  /* Deliberately the same palette as the crew hub: cream page, white card,
+     hairline border, amber action. A Slack error should not look like a
+     different website. */
+  :root {
+    color-scheme: light;
+    --bg: hsl(40 20% 98%);
+    --card: #fff;
+    --ink: hsl(230 20% 10%);
+    --muted: hsl(230 8% 42%);
+    --line: hsl(40 10% 86%);
+    --primary: hsl(36 95% 50%);
+    --primary-ink: hsl(230 30% 8%);
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.55 'Outfit', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+  main {
+    max-width: 34rem; width: 100%; background: var(--card);
+    border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 28px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+  .brand-mark {
+    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+    background: hsl(36 90% 94%); color: hsl(30 80% 25%); font-weight: 700;
+  }
+  .brand-name { font-weight: 650; letter-spacing: -0.01em; }
+  h1 { font-size: 1.35rem; margin: 0 0 10px; letter-spacing: -0.01em; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  strong { color: var(--ink); font-weight: 650; }
+  a.btn {
+    display: inline-block; margin-top: 8px; padding: 10px 16px; border-radius: 999px;
+    background: var(--primary); color: var(--primary-ink); text-decoration: none; font-weight: 600;
+  }
+  a.btn:hover { filter: brightness(0.96); }
+  a.plain { color: var(--muted); text-decoration: underline; }
 </style></head>
-<body><main>${body}<p style="margin-top:18px"><a class="btn" href="/signin">Back to sign in</a></p></main></body></html>`;
+<body><main>
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">A</span>
+    <span class="brand-name">AshTec Crew Hub</span>
+  </div>
+  ${body}
+  <p style="margin-top:18px"><a class="btn" href="/signin">Back to sign in</a></p>
+</main></body></html>`;
 
 async function postForm(url: string, form: Record<string, string>): Promise<Record<string, unknown>> {
   const res = await fetch(url, {
@@ -233,8 +274,9 @@ export function registerSlackAuth(app: Express): void {
         if (!member) {
           return fail(
             'That Slack account is not on the crew list',
-            `Slack says you are <strong>${email.replace(/[<>&"]/g, '')}</strong>, which is not a crew address. ` +
-            'Sign in with your school email, then press <strong>Connect Slack</strong> in Settings to link them.',
+            `Slack says you are <strong>${email.replace(/[<>&"]/g, '')}</strong>, which is a different address to the one on your crew account. ` +
+            'Sign in with your school email, then press <strong>Connect Slack</strong> in Settings. ' +
+            'Linking is the way in when your Slack address and school address differ.',
           );
         }
       }
