@@ -40,7 +40,7 @@ let defsCache: { at: number; defs: SlackFieldDef[] } | null = null;
 async function profileFieldDefs(): Promise<SlackFieldDef[]> {
   if (defsCache && Date.now() - defsCache.at < 10 * 60_000) return defsCache.defs;
   try {
-    const res = await fetch(`${API}/team.profile.get`, {
+    const res = await fetch(`${API}/team.profile.get?visibility=all`, {
       headers: { authorization: `Bearer ${botToken()}` },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -154,7 +154,18 @@ export async function syncMemberToSlack(
       crewSince: member.crewSince ?? '',
     };
     const fields = buildProfileFields(defs, values, parseOverrides(process.env.SLACK_PROFILE_MAP));
-    if (!fields) return;
+    if (!fields) {
+      // Nothing matched or there was nothing to say. Warn only when the member
+      // actually has data, so a quiet profile is not a noisy log line.
+      if (values.year || values.positions.length || values.crewSince) {
+        console.warn(
+          `[slack-profile] nothing matched for ${member.schoolEmail}: ` +
+          `${defs.length} field definitions, year=${JSON.stringify(values.year)} ` +
+          `positions=${JSON.stringify(values.positions)} since=${JSON.stringify(values.crewSince)}`,
+        );
+      }
+      return;
+    }
 
     const userId = await resolveSlackUserId(member);
     if (!userId) return;

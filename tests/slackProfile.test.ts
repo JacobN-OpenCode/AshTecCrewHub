@@ -140,6 +140,10 @@ test('the schema keeps the Slack link on the member, encrypted', () => {
   }
 });
 
+test('field definitions are read including hidden ones', () => {
+  assert.match(read('server/slackProfile.ts'), /team\.profile\.get\?visibility=all/, 'hidden fields are still writable, so visibility=all is required');
+});
+
 test('linking binds to the signed-in member, not to a matching email', () => {
   const src = read('server/slackAuth.ts');
   assert.match(src, /mode === 'link'/, 'the start route understands link mode');
