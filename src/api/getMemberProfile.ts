@@ -46,6 +46,10 @@ export default createEndpoint({
         memberType: base.memberType,
         roles: base.roles,
         headOf: base.headOf,
+        // Jacob's idea (Dec 2026): what they do and when they started. Not
+        // privacy-gated: both are already visible to the whole crew on the roster.
+        positions: base.positions,
+        crewSince: base.crewSince,
         statusText: base.statusText,
         statusEmoji: base.statusEmoji,
         isAdmin: base.isAdmin,

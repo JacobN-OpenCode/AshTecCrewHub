@@ -1,0 +1,33 @@
+{
+  "display_information": {
+    "name": "AshTec Crew Hub",
+    "description": "Sign in to the AshTec crew hub with Slack, and keep your Slack profile in step with your crew details.",
+    "background_color": "#0c1016"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "AshTec Crew Hub",
+      "always_online": false
+    }
+  },
+  "oauth_config": {
+    "redirect_urls": [
+      "https://ashtec.dino.icu/api/auth/slack/callback"
+    ],
+    "scopes": {
+      "bot": [
+        "users:read",
+        "users:read.email",
+        "users.profile:read"
+      ],
+      "user": [
+        "users.profile:write"
+      ]
+    }
+  },
+  "settings": {
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}

@@ -4,6 +4,7 @@ import { zite } from '#db';
 import { requireAdmin, findMemberByEmail } from '../lib/server';
 import { parsePermissionState } from '../lib/permissions';
 import { isAvatarUrl, AVATAR_URL_MESSAGE } from '../lib/avatarUrl';
+import { syncMemberToSlackLater } from '../../server/slackProfile';
 
 export default createEndpoint({
   description: 'Creates, updates or deletes a crew member (admins)',
@@ -22,6 +23,9 @@ export default createEndpoint({
     headOf: z.array(z.string()).optional(),
     preferredRole1: z.string().optional(),
     preferredRole2: z.string().optional(),
+    // What they actually do on a show, and the date they joined the crew.
+    positions: z.array(z.string()).max(40).optional(),
+    crewSince: z.string().max(10).optional(),
     adminNotes: z.string().optional(),
     isMaintainer: z.boolean().optional(),
     isPreview: z.boolean().optional(),
@@ -54,6 +58,18 @@ export default createEndpoint({
     if (clash && clash.id !== input.id) throw new Error('Another member already uses that email.');
     if (input.id === me.id && input.isAdmin === false) throw new Error('You can’t remove your own admin access.');
     const avatarUrl = (input.avatarUrl ?? '').trim();
+    // Jacob's idea (Dec 2026): tidy the positions list, and insist the start
+    // date is a real calendar date (a mistyped one is a 400, not a 500).
+    const positions = [...new Set(
+      (input.positions ?? []).map((s) => String(s ?? '').trim().replace(/\s+/g, ' ')).filter(Boolean),
+    )].slice(0, 20);
+    const crewSince = (input.crewSince ?? '').trim();
+    if (crewSince) {
+      const t = /^\d{4}-\d{2}-\d{2}$/.test(crewSince) ? new Date(`${crewSince}T00:00:00Z`) : null;
+      if (!t || Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== crewSince) {
+        throw new ZiteError({ code: 'BAD_REQUEST', message: 'Use a real start date, like 2024-09-01.' });
+      }
+    }
     // Ticket 76cf803c: a bad picture link is the person's typo, not a server
     // fault. Throwing a plain Error made this a 500 and emailed the maintainers;
     // a BAD_REQUEST says exactly what is wrong and stays out of the error feed.
@@ -79,6 +95,9 @@ export default createEndpoint({
       // a member with no preferred roles fail.
       preferredRole1: input.preferredRole1 || '',
       preferredRole2: input.preferredRole2 || '',
+      positions,
+      // date column: null clears it, '' would be an invalid date.
+      crewSince: crewSince || null,
       adminNotes: input.adminNotes ?? '',
       avatarUrl,
       statusText: (input.statusText ?? '').trim().slice(0, 120),
@@ -94,8 +113,14 @@ export default createEndpoint({
     }
     if (input.id) {
       await zite.crewMembers.update({ id: input.id, record });
+      // Jacob's idea (Dec 2026): the admin's edit is the member's Slack profile
+      // too. Skipped quietly when that member has never linked Slack.
+      syncMemberToSlackLater(input.id);
       return { id: input.id };
     }
-    return { id: (await zite.crewMembers.create({ record: record as never })).id };
+    const created = await zite.crewMembers.create({ record: record as never });
+    syncMemberToSlackLater(String(created.id));
+    return { id: created.id };
+
   },
 });

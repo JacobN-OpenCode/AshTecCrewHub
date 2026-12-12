@@ -202,6 +202,12 @@ export const mapMember = (m: CrewMembersRecordType) => ({
   adminNotifications: m.adminNotifications === null || m.adminNotifications === undefined ? !!m.isAdmin : !!m.adminNotifications,
   // Feedback round 2: per-member permission overrides (granted/revoked).
   permissions: parsePermissionState((m as unknown as { permissions?: unknown }).permissions),
+  // Jacob's idea (Dec 2026): what this member actually does on a show, chosen
+  // from the admin-curated role list, and the date they joined the crew. The
+  // date column is a 'YYYY-MM-DD' string thanks to the DATE type parser in
+  // server/db/index.ts; '' rather than null keeps the client simple.
+  positions: (m as unknown as { positions?: string[] }).positions ?? [],
+  crewSince: (m as unknown as { crewSince?: string | null }).crewSince ?? '',
   // Ticket d1ae2a76 / 09b3e402: '' means "follow the site-wide support email
   // setting"; 'per-ticket' or 'daily' is this member's own choice.
   supportEmailMode: (m as unknown as { supportEmailMode?: string }).supportEmailMode ?? '',

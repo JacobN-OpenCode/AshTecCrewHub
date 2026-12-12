@@ -1042,4 +1042,142 @@ CREATE TABLE IF NOT EXISTS "McpCallLog" (
 );
 CREATE INDEX IF NOT EXISTS "McpCallLog_created_idx" ON "McpCallLog" ("createdAt");
 
+-- ---------------------------------------------------------------------------
+-- Site analytics. One row per page view, written by the browser. What is NOT
+-- here matters as much as what is: no IP address, no full user agent, and no
+-- query string beyond the five utm fields, because the point is "how many
+-- people looked at what", not "who was where". `member` is only filled in when
+-- that browser was signed in at the time.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS "PageViews" (
+  "id"          uuid PRIMARY KEY,
+  "path"        text NOT NULL DEFAULT '/',
+  -- Host only ("news.google.com"), never the full referring URL.
+  "referrer"    text NOT NULL DEFAULT '',
+  "utmSource"   text NOT NULL DEFAULT '',
+  "utmMedium"   text NOT NULL DEFAULT '',
+  "utmCampaign" text NOT NULL DEFAULT '',
+  "utmTerm"     text NOT NULL DEFAULT '',
+  "utmContent"  text NOT NULL DEFAULT '',
+  -- Random per browser tab-session, so repeat visits count once but a refresh
+  -- still counts as a view. Not tied to a person.
+  "sessionId"   text NOT NULL DEFAULT '',
+  "member"      uuid,
+  -- 'phone', 'tablet' or 'desktop', from the viewport width.
+  "device"      text NOT NULL DEFAULT '',
+  "createdAt"   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "PageViews_created_idx" ON "PageViews" ("createdAt" DESC);
+CREATE INDEX IF NOT EXISTS "PageViews_path_idx" ON "PageViews" ("path");
+CREATE INDEX IF NOT EXISTS "PageViews_session_idx" ON "PageViews" ("sessionId");
+CREATE INDEX IF NOT EXISTS "PageViews_member_idx" ON "PageViews" ("member");
+
+-- ---------------------------------------------------------------------------
+-- Themes made for one person (ticket 36b2cc84). They are made through an MCP
+-- key, so they belong to the person that key acts as and to nobody else: the
+-- endpoint filters on memberId for every read, write and delete.
+--
+-- `vars` is a JSON object of CSS variables in the same "280 60% 55%" form as
+-- index.css. It is text, not jsonb, because that is what goes in and what comes
+-- out, and nothing queries inside it.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS "CustomThemes" (
+  "id"        uuid PRIMARY KEY,
+  "memberId"  uuid NOT NULL,
+  "name"      text NOT NULL DEFAULT '',
+  "base"      text NOT NULL DEFAULT 'ashtec',
+  "vars"      text NOT NULL DEFAULT '{}',
+  "createdAt" timestamptz NOT NULL DEFAULT now(),
+  "updatedAt" timestamptz NOT NULL DEFAULT now()
+);
+-- zite.update always stamps updatedAt, so a table without the column cannot be
+-- edited at all. This line is for any database that took the first version.
+ALTER TABLE "CustomThemes" ADD COLUMN IF NOT EXISTS "updatedAt" timestamptz NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS "CustomThemes_member_idx" ON "CustomThemes" ("memberId");
+CREATE UNIQUE INDEX IF NOT EXISTS "CustomThemes_member_name_idx" ON "CustomThemes" ("memberId", lower("name"));
+
+-- ---------------------------------------------------------------------------
+-- Nothing reads these any more: the feedback feature was removed, and the site
+-- has run without it since. Dropping them now so the schema matches the code.
+-- ---------------------------------------------------------------------------
+DROP TABLE IF EXISTS "FeedbackResponses";
+DROP TABLE IF EXISTS "Feedback";
+DROP TABLE IF EXISTS "FeedbackItems";
+DROP TABLE IF EXISTS "FeedbackVotes";
+
+-- ---------------------------------------------------------------------------
+-- Audio Deck (admin tab). The show laptop's Audio Deck desktop app polls
+-- deckStatus every 3s: status + audio-update events go up, control requests
+-- and queued commands come down. An admin requests temporary control from the
+-- hub; the operator approves it inside the deck app, which opens a 2-minute
+-- window in which deckControlCommand may queue play/pause/skip.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS "AudioDeckState" (
+  "deckId"          text PRIMARY KEY,
+  "status"          jsonb NOT NULL DEFAULT '{}'::jsonb,
+  "lastEventSeq"    integer NOT NULL DEFAULT 0,
+  "pendingCommands" jsonb NOT NULL DEFAULT '[]'::jsonb,
+  "updatedAt"       timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS "AudioDeckEvents" (
+  "id"        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "deckId"    text NOT NULL DEFAULT '',
+  "seq"       integer NOT NULL DEFAULT 0,
+  "message"   text NOT NULL DEFAULT '',
+  "createdAt" timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "AudioDeckEvents_deck_created_idx" ON "AudioDeckEvents" ("deckId", "createdAt");
+CREATE TABLE IF NOT EXISTS "AudioDeckControl" (
+  "id"          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "deckId"      text NOT NULL DEFAULT '',
+  "status"      text NOT NULL DEFAULT 'pending',
+  "requestedBy" text NOT NULL DEFAULT '',
+  "expiresAt"   timestamptz,
+  "createdAt"   timestamptz NOT NULL DEFAULT now(),
+  "resolvedAt"  timestamptz
+);
+CREATE INDEX IF NOT EXISTS "AudioDeckControl_status_idx" ON "AudioDeckControl" ("status");
+-- Deck track sharing (v1.4): the deck uploads the track it just started so the
+-- admin tab can play it with no permission prompt. ADD COLUMN IF NOT EXISTS so
+-- replaying schema.sql on an existing database is a no-op.
+ALTER TABLE "AudioDeckState" ADD COLUMN IF NOT EXISTS "trackUrl"      text NOT NULL DEFAULT '';
+ALTER TABLE "AudioDeckState" ADD COLUMN IF NOT EXISTS "trackName"     text NOT NULL DEFAULT '';
+ALTER TABLE "AudioDeckState" ADD COLUMN IF NOT EXISTS "trackMime"     text NOT NULL DEFAULT '';
+ALTER TABLE "AudioDeckState" ADD COLUMN IF NOT EXISTS "trackSharedAt" timestamptz;
+-- Config backup (v1.4): the deck pushes its saved configs here after every
+-- save/delete and pulls them back at boot, so a wiped laptop restores instead
+-- of overwriting the backup. One row per config, replaced wholesale on push.
+CREATE TABLE IF NOT EXISTS "AudioDeckConfigs" (
+  "deckId"    text NOT NULL,
+  "name"      text NOT NULL,
+  "data"      jsonb NOT NULL DEFAULT 'null'::jsonb,
+  "updatedAt" timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY ("deckId", "name")
+);
+
+-- ---------------------------------------------------------------------------
+-- Profile fields the member owns (Jacob's idea, Dec 2026):
+--   * "positions" is what they actually do on a show (Stage Left, Lighting,
+--     Sound...). Drawn from the same admin-curated list as roles, but member
+--     editable, so it is not a wish list like preferredRole1/2 and not an
+--     assignment like roles/headOf.
+--   * "crewSince" is when they started. Deliberately NOT createdAt, which is
+--     when the row was imported (usually the same day for everyone).
+-- ADD COLUMN IF NOT EXISTS so replaying schema.sql on a live database is a no-op.
+-- ---------------------------------------------------------------------------
+ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "positions" text[] NOT NULL DEFAULT '{}';
+ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "crewSince" date;
+
+-- ---------------------------------------------------------------------------
+-- Slack profile sync (Jacob's idea, Dec 2026). Each member who signs in with
+-- Slack gets their Slack id + team stored, so we can push their crew fields
+-- into their Slack profile. The user token is encrypted (AES-256-GCM, key in
+-- SLACK_TOKEN_KEY) and is only ever used to edit that member's own profile.
+-- Empty strings rather than nulls keep the "linked or not" check simple.
+-- ---------------------------------------------------------------------------
+ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackUserId"  text NOT NULL DEFAULT '';
+ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackTeamId"  text NOT NULL DEFAULT '';
+ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackTokenEnc" text NOT NULL DEFAULT '';
+ALTER TABLE "CrewMembers" ADD COLUMN IF NOT EXISTS "slackLinkedAt" timestamptz;
+
 COMMIT;

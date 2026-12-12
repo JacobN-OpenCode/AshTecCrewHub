@@ -14,7 +14,7 @@ import MemberAvatar from '../MemberAvatar';
 import { isAvatarUrl, AVATAR_URL_MESSAGE } from '../../lib/avatarUrl';
 
 type F = Omit<AdminMember, 'id'>;
-const blank: F = { firstName: '', lastName: '', shortUsername: '', year: '', email: '', isAdmin: false, isStaff: false, memberType: 'Normal Member', isContractor: false, roles: [], headOf: [], preferredRole1: '', preferredRole2: '', adminNotes: '', isMaintainer: false, isPreview: false, adminNotifications: false, avatarUrl: '', statusText: '', statusEmoji: '', birthday: '', contactShare: false, parentEmail: '', skillsTeach: '', skillsLearn: '', mentorId: null, isMentor: false, permissions: { granted: [], revoked: [] }, supportEmailMode: '' };
+const blank: F = { firstName: '', lastName: '', shortUsername: '', year: '', email: '', isAdmin: false, isStaff: false, memberType: 'Normal Member', isContractor: false, roles: [], headOf: [], preferredRole1: '', preferredRole2: '', positions: [], crewSince: '', adminNotes: '', isMaintainer: false, isPreview: false, adminNotifications: false, avatarUrl: '', statusText: '', statusEmoji: '', birthday: '', contactShare: false, parentEmail: '', skillsTeach: '', skillsLearn: '', mentorId: null, isMentor: false, permissions: { granted: [], revoked: [] }, supportEmailMode: '' };
 
 export default function MemberDialog({ open, member, data, onClose, onSaved, preview }: { open: boolean; member: AdminMember | null; data: AdminData; onClose: () => void; onSaved: () => void; preview?: boolean }) {
   const [f, setF] = useState<F>(blank);
@@ -27,6 +27,12 @@ export default function MemberDialog({ open, member, data, onClose, onSaved, pre
   useEffect(() => { if (open) setF(member ? { ...member } : { ...blank, isPreview: !!preview }); }, [open, member, preview]);
   const set = (p: Partial<F>) => setF((x) => ({ ...x, ...p }));
   const toggle = (k: 'roles' | 'headOf', r: string) => set({ [k]: f[k].includes(r) ? f[k].filter((x) => x !== r) : [...f[k], r] });
+  // Positions are member-editable, but an admin needs to fix them too (a new
+  // member who never opened Settings, or someone who picked the wrong thing).
+  const togglePosition = (r: string) => {
+    const cur = f.positions ?? [];
+    set({ positions: cur.includes(r) ? cur.filter((x) => x !== r) : [...cur, r] });
+  };
   const valid = f.firstName.trim() && (f.isPreview ? !f.email || /^\S+@\S+\.\S+$/.test(f.email) : /^\S+@\S+\.\S+$/.test(f.email));
 
   const save = async () => {
@@ -77,6 +83,22 @@ export default function MemberDialog({ open, member, data, onClose, onSaved, pre
           ))}
           <div className="space-y-1"><label className="text-sm">Preferred role 1</label><Pick v={f.preferredRole1} on={(v) => set({ preferredRole1: v })} opts={ROLES_OPTS} ph="—" /></div>
           <div className="space-y-1"><label className="text-sm">Preferred role 2</label><Pick v={f.preferredRole2} on={(v) => set({ preferredRole2: v })} opts={ROLES_OPTS} ph="—" /></div>
+          {/* Jacob's idea (Dec 2026): what they actually do, and when they joined.
+              Positions are the member's own field; this is the admin override. */}
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Crew positions</p>
+            {ROLES_OPTS.map((r) => (
+              <label key={r} className="flex items-center gap-2 text-sm">
+                <Checkbox checked={(f.positions ?? []).includes(r)} onCheckedChange={() => togglePosition(r)} />{r}
+              </label>
+            ))}
+            <p className="text-xs text-muted-foreground">What they actually do. Members can set this themselves.</p>
+          </div>
+          <div className="space-y-1 self-start">
+            <label className="text-sm">With the crew since</label>
+            <Input type="date" value={f.crewSince ?? ''} onChange={(e) => set({ crewSince: e.target.value })} />
+            <p className="text-xs text-muted-foreground">Only the month and year show on their card.</p>
+          </div>
           <div className="sm:col-span-2 space-y-1">
             <label className="text-sm">Profile picture URL</label>
             <div className="flex items-center gap-3">

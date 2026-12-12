@@ -244,6 +244,33 @@ export async function peekMagicLink(token: string): Promise<{ email: string; fir
 }
 
 /**
+ * Open a session for an address. Shared by the magic link and Slack sign-in so
+ * both doors create exactly the same kind of row (and the same cookie contract).
+ * The crew row's name wins; `fallback` covers a token minted before the member
+ * existed (first-run installs).
+ */
+export async function createSession(
+  email: string,
+  meta: { userAgent?: string; ip?: string } = {},
+  fallback: { firstName?: string; lastName?: string } = {},
+): Promise<AuthUser> {
+  const crew = await db().query(
+    `SELECT "firstName", "lastName" FROM "CrewMembers" WHERE lower("schoolEmail") = lower($1)`,
+    [email]
+  );
+  const firstName = crew.rows[0]?.firstName ?? fallback.firstName ?? '';
+  const lastName = crew.rows[0]?.lastName ?? fallback.lastName ?? '';
+
+  const sessionId = crypto.randomUUID();
+  await db().query(
+    `INSERT INTO "AuthSessions" ("id", "email", "firstName", "lastName", "expiresAt", "userAgent", "ip", "lastSeenAt")
+     VALUES ($1, $2, $3, $4, now() + ($5 || ' days')::interval, $6, $7, now())`,
+    [sessionId, email, firstName, lastName, String(SESSION_TTL_DAYS), meta.userAgent ?? '', meta.ip ?? '']
+  );
+  return { id: sessionId, email, firstName, lastName };
+}
+
+/**
  * Consume a token and open a session. The `usedAt IS NULL` predicate makes this
  * single-use even if the link is opened twice concurrently.
  */
@@ -261,21 +288,10 @@ export async function consumeMagicLink(
   const row = rows[0];
   if (!row) return null;
 
-  // Prefer the crew row's name so a stale token cannot pin an outdated name.
-  const crew = await db().query(
-    `SELECT "firstName", "lastName" FROM "CrewMembers" WHERE lower("schoolEmail") = lower($1)`,
-    [row.email]
-  );
-  const firstName = crew.rows[0]?.firstName ?? row.firstName;
-  const lastName = crew.rows[0]?.lastName ?? row.lastName ?? '';
-
-  const sessionId = crypto.randomUUID();
-  await db().query(
-    `INSERT INTO "AuthSessions" ("id", "email", "firstName", "lastName", "expiresAt", "userAgent", "ip", "lastSeenAt")
-     VALUES ($1, $2, $3, $4, now() + ($5 || ' days')::interval, $6, $7, now())`,
-    [sessionId, row.email, firstName ?? '', lastName ?? '', String(SESSION_TTL_DAYS), meta.userAgent ?? '', meta.ip ?? '']
-  );
-  return { id: sessionId, email: row.email, firstName: firstName ?? '', lastName };
+  return createSession(row.email, meta, {
+    firstName: row.firstName,
+    lastName: row.lastName ?? '',
+  });
 }
 
 export function setSessionCookie(res: Response, user: AuthUser): void {

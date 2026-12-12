@@ -42,7 +42,7 @@ interface TableDef {
 }
 
 const TABLES = {
-  crewMembers: { table: 'CrewMembers', arr: ['roles', 'headOf'] },
+  crewMembers: { table: 'CrewMembers', arr: ['roles', 'headOf', 'positions'] },
   shows: { table: 'Shows', arr: [] },
   subEvents: { table: 'SubEvents', arr: ['shows', 'contractors'] },
   showResponses: { table: 'ShowResponses', arr: [] },

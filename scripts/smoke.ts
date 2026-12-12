@@ -913,6 +913,99 @@ if (!admin) {
       const formsBack = await call('getSettings', {});
       check('a custom feedback form is listed', (formsBack.body?.feedbackForms ?? []).some((f: { id: string }) => f.id === 'smoke-form'), JSON.stringify(formsBack.body?.feedbackForms).slice(0, 160));
 
+      // The deck runs from file:// (an opaque origin), so every deck call is a
+      // cross-origin request with `Origin: null`. Without these headers the
+      // browser blocks the deck before the endpoint ever runs.
+      const pre = await fetch(`${BASE}/api/deckStatus`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'null', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' },
+      });
+      check('deck CORS preflight answers 204 with an open origin',
+        pre.status === 204 && pre.headers.get('access-control-allow-origin') === '*',
+        `status=${pre.status} acao=${pre.headers.get('access-control-allow-origin')}`);
+      const corsPost = await fetch(`${BASE}/api/deckStatus`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Origin: 'null' },
+        body: JSON.stringify({ token: 'ashtec-deck', status: { playing: false, trackName: null, queueCount: 0, autoPlay: false } }),
+      });
+      check('deck POST carries the CORS header',
+        corsPost.headers.get('access-control-allow-origin') === '*',
+        `acao=${corsPost.headers.get('access-control-allow-origin')}`);
+      const otherPre = await fetch(`${BASE}/api/getSettings`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'null', 'Access-Control-Request-Method': 'POST' },
+      });
+      check('non-deck endpoints stay same-origin',
+        otherPre.headers.get('access-control-allow-origin') === null,
+        `acao=${otherPre.headers.get('access-control-allow-origin')}`);
+
+      // Deck names + the config backup (restore-before-push on a wiped laptop).
+      const named = await call('deckStatus', {
+        token: 'ashtec-deck',
+        status: { playing: false, trackName: 'Smoke Track', queueCount: 3, autoPlay: true, deckName: 'Smoke Show Laptop' },
+      });
+      check('deckStatus accepts a deck name', named.status === 200, `status=${named.status}`);
+      const namedTab = await callAs(jar, 'adminGetAudioDeck', {});
+      check('adminGetAudioDeck reports the deck name', namedTab.body?.deckName === 'Smoke Show Laptop', JSON.stringify(namedTab.body?.deckName));
+
+      const syncBad = await call('deckSyncConfigs', { token: 'wrong-token', configs: [] });
+      check('deckSyncConfigs rejects a bad token', syncBad.status === 403, `status=${syncBad.status}`);
+      const syncPush = await call('deckSyncConfigs', {
+        token: 'ashtec-deck',
+        configs: [{ name: 'Smoke Config', data: { queue: [{ id: 1, name: 'x.wav' }], autoPlay: true } }],
+      });
+      check('deckSyncConfigs accepts a push', syncPush.status === 200, `status=${syncPush.status}`);
+      const syncPull = await call('deckSyncConfigs', { token: 'ashtec-deck' });
+      const pulled = (syncPull.body?.configs ?? []) as Array<{ name: string; data: any }>;
+      check('deckSyncConfigs pull returns the backed-up set',
+        pulled.length === 1 && pulled[0]?.name === 'Smoke Config' && pulled[0]?.data?.autoPlay === true,
+        JSON.stringify(pulled).slice(0, 160));
+      const syncTab = await callAs(jar, 'adminGetAudioDeck', {});
+      check('adminGetAudioDeck lists the backed-up configs',
+        (syncTab.body?.configs ?? []).some((c: { name: string }) => c.name === 'Smoke Config'),
+        JSON.stringify(syncTab.body?.configs).slice(0, 160));
+      // A wiped laptop pushes an empty set only after pulling, but the backup
+      // must still round-trip to empty when the deck really has nothing.
+      await call('deckSyncConfigs', { token: 'ashtec-deck', configs: [] });
+      const syncEmpty = await call('deckSyncConfigs', { token: 'ashtec-deck' });
+      check('deckSyncConfigs push replaces the set', (syncEmpty.body?.configs ?? []).length === 0, JSON.stringify(syncEmpty.body).slice(0, 120));
+
+      // Track sharing: the deck uploads what it is playing so admins can listen
+      // on the tab with no permission prompt.
+      const tinyWav = (() => {
+        const data = Buffer.alloc(8);
+        const b = Buffer.alloc(44);
+        b.write('RIFF', 0); b.writeUInt32LE(36 + data.length, 4); b.write('WAVE', 8);
+        b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+        b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+        b.write('data', 36); b.writeUInt32LE(data.length, 40);
+        return Buffer.concat([b, data]);
+      })();
+      const upBad = await fetch(`${BASE}/api/deckUploadTrack`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: 'wrong-token', name: 'x', mime: 'audio/wav', data: tinyWav.toString('base64') }),
+      });
+      check('deckUploadTrack rejects a bad token', upBad.status === 403, `status=${upBad.status}`);
+      const up = await fetch(`${BASE}/api/deckUploadTrack`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: 'ashtec-deck', name: 'Smoke Track', mime: 'audio/wav', data: tinyWav.toString('base64') }),
+      });
+      const upBody = (await up.json().catch(() => ({}))) as Record<string, any>;
+      check('deckUploadTrack stores the track', up.status === 200 && String(upBody.url ?? '').startsWith('/api/uploads/audio-deck/'),
+        `status=${up.status} ${JSON.stringify(upBody).slice(0, 160)}`);
+      const trackTab = await callAs(jar, 'adminGetAudioDeck', {});
+      check('adminGetAudioDeck exposes the shared track',
+        !!trackTab.body?.track?.url && trackTab.body.track.name === 'Smoke Track',
+        JSON.stringify(trackTab.body?.track).slice(0, 160));
+      if (upBody.url) {
+        const served = await fetch(`${BASE}${upBody.url}`);
+        check('the shared track serves over /api/uploads', served.status === 200, `status=${served.status}`);
+      }
+      // Leave the deck state as the next run (or a real deck) would find it.
+      await db().query(
+        `UPDATE "AudioDeckState" SET "trackUrl" = '', "trackName" = '', "trackMime" = '', "trackSharedAt" = NULL WHERE "deckId" = 'main'`
+      );
+
       // Branding, feature switches and option lists.
       await call('adminSaveSettings', {
         platformName: 'Smoke Hub', schoolName: 'Smoke School',
@@ -941,6 +1034,30 @@ if (!admin) {
       check('a member can move down a year', yDown.status === 200, JSON.stringify(yDown.body).slice(0, 120));
       await callAs(crewJar, 'updateMyProfile', { year: 'Year 12' });
 
+      // Jacob's idea (Dec 2026): crew positions and the start date. Positions
+      // are filtered against the admin-curated list, so an unknown one is
+      // dropped rather than rejected; the date has to be real and not future.
+      const posSave = await callAs(crewJar, 'updateMyProfile', { positions: ['Lighting', 'Sound', 'Not A Real Position'] });
+      check('positions save', posSave.status === 200, JSON.stringify(posSave.body).slice(0, 140));
+      const posMe = await callAs(crewJar, 'getMe', {});
+      check('positions keep only real options',
+        JSON.stringify(posMe.body?.member?.positions ?? []) === JSON.stringify(['Lighting', 'Sound']),
+        JSON.stringify(posMe.body?.member?.positions));
+      const posCard = await call('getMemberProfile', { memberId: crew.id });
+      check('the profile card shows positions',
+        JSON.stringify(posCard.body?.member?.positions ?? []) === JSON.stringify(['Lighting', 'Sound']),
+        JSON.stringify(posCard.body?.member?.positions));
+      const sinceSave = await callAs(crewJar, 'updateMyProfile', { crewSince: '2024-09-01' });
+      const sinceMe = await callAs(crewJar, 'getMe', {});
+      check('crewSince saves and reads back',
+        sinceSave.status === 200 && sinceMe.body?.member?.crewSince === '2024-09-01',
+        JSON.stringify({ s: sinceSave.status, v: sinceMe.body?.member?.crewSince }));
+      const fakeDate = await callAs(crewJar, 'updateMyProfile', { crewSince: '2024-02-31' });
+      check('crewSince rejects a date that does not exist', fakeDate.status !== 200, String(fakeDate.status));
+      const futureDate = await callAs(crewJar, 'updateMyProfile', { crewSince: '2999-01-01' });
+      check('crewSince rejects a future date', futureDate.status !== 200, String(futureDate.status));
+      await callAs(crewJar, 'updateMyProfile', { positions: [], crewSince: '' });
+
       // ---------------------------------------------- the fun ones (Batch 8)
       // Show memories gathers photos and debrief lines per show.
       const memories = await callAs(crewJar, 'getMemories', {});
@@ -955,6 +1072,17 @@ if (!admin) {
     jar.clear();
     const after = await call('getMe', {}, 401);
     check('session is gone after logout', after.status === 401);
+
+    // Slack sign-in (Jacob's idea, Dec 2026) must be dormant, not broken, when
+    // the box has no Slack app: status says so, and start refuses politely.
+    const slackStatus = await fetch(`${BASE}/api/auth/slack/status`)
+      .then((r) => r.json() as Promise<{ enabled?: boolean }>)
+      .catch(() => null);
+    check('slack sign-in reports whether it is configured', typeof slackStatus?.enabled === 'boolean', JSON.stringify(slackStatus));
+    if (slackStatus?.enabled === false) {
+      const slackStart = await fetch(`${BASE}/api/auth/slack/start`, { redirect: 'manual' });
+      check('slack sign-in is off, not broken, without credentials', slackStart.status === 503, String(slackStart.status));
+    }
   }
 }
 

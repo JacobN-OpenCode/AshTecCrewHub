@@ -4,7 +4,8 @@ import { getMemberProfile, type GetMemberProfileOutputType } from '#api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@project/components/ui/dialog';
 import { Badge } from '@project/components/ui/badge';
 import { Skeleton } from '@project/components/ui/skeleton';
-import { EyeOff, GraduationCap, HandHeart, Mail, Shield, Wrench } from 'lucide-react';
+import { EyeOff, GraduationCap, HandHeart, Mail, Shield, Wrench, CalendarDays, Hammer } from 'lucide-react';
+import { formatMonthYear } from '../lib/formatDate';
 import MemberAvatar from './MemberAvatar';
 
 type Profile = GetMemberProfileOutputType;
@@ -81,6 +82,24 @@ export default function MemberProfileCard({ memberId, onClose }: { memberId: str
                   {m.headOf.map((r) => <Badge key={`h-${r}`} className="bg-primary/20 text-primary border-primary/30" variant="outline">Head of {r}</Badge>)}
                   {m.roles.map((r) => <Badge key={r} variant="outline">{r}</Badge>)}
                 </div>
+              )}
+
+              {/* Jacob's idea (Dec 2026): what they do, and how long they have
+                  been around. The date is stored in full but only shown by month. */}
+              {m.positions.length > 0 && (
+                <div>
+                  <p className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <Hammer className="h-3 w-3" /> Positions
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {m.positions.map((p) => <Badge key={p} variant="secondary" className="font-normal">{p}</Badge>)}
+                  </div>
+                </div>
+              )}
+              {m.crewSince && (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <CalendarDays className="h-4 w-4 text-primary" /> With the crew since {formatMonthYear(m.crewSince)}
+                </p>
               )}
 
               {data?.hidden.skills ? (

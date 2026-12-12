@@ -33,6 +33,7 @@ import {
   pruneAuth,
 } from './auth.js';
 import { catLogin, credentialEmail } from './catLogin.js';
+import { registerSlackAuth } from './slackAuth.js';
 import { verifyCalendarToken, buildMemberFeed, buildPublicFeed, upcomingCalls } from './calendar.js';
 import * as rateLimit from './rateLimit.js';
 import { logRequest, logPageView, setViewDuration, pruneActivity } from './activityLog.js';
@@ -386,6 +387,10 @@ app.post('/api/auth/verify', async (req, res) => {
 app.post('/api/auth/logout', async (req, res) => {  await destroySession(req, res);
   res.json({ ok: true });
 });
+
+// Sign in with Slack (Jacob's idea, Dec 2026). Dormant until SLACK_CLIENT_ID
+// and SLACK_CLIENT_SECRET are set; the email link above always stays available.
+registerSlackAuth(app);
 
 /**
  * Cat easter-egg sign-in. Validates through the catAdminLogin endpoint, then sets

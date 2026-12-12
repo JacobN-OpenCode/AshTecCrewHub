@@ -26,6 +26,7 @@ import { parseList, parsePrivacy, PRIVACY_LABEL, type Privacy, type PrivacyLevel
 import { buildIcs, downloadIcs } from '../lib/ics';
 import { useSupportCollapsed, useAccent, useSupportSameTab, useSidebarCollapsed, useDensity, useTicketPageSize, useTicketCustomCount, useTicketView, useTextScale, useHighContrast, useAdminLayout, useCatHidden, ACCENTS } from '../lib/uiPrefs';
 import { isAvatarUrl, AVATAR_URL_MESSAGE } from '../lib/avatarUrl';
+import { formatMonthYear } from '../lib/formatDate';
 import { useSfxMuted, playSfx } from '../lib/sfx';
 import { NOTIFICATION_KINDS } from '../lib/notificationKinds';
 import { SUPPORT_MESSAGE_MAX } from '../lib/emails';
@@ -46,6 +47,9 @@ export default function Profile() {
   const [email, setEmail] = useState(me.email);
   const [p1, setP1] = useState(me.preferredRole1);
   const [p2, setP2] = useState(me.preferredRole2);
+  // Jacob's idea (Dec 2026): what they actually do, and when they joined.
+  const [positions, setPositions] = useState<string[]>(me.positions ?? []);
+  const [crewSince, setCrewSince] = useState(me.crewSince ?? '');
   const [avatarUrl, setAvatarUrl] = useState(me.avatarUrl);
   const [statusText, setStatusText] = useState(me.statusText ?? '');
   const [statusEmoji, setStatusEmoji] = useState(me.statusEmoji ?? '');
@@ -103,6 +107,7 @@ export default function Profile() {
   useEffect(() => {
     setFirstName(me.firstName); setLastName(me.lastName); setYear(me.year); setEmail(me.email);
     setP1(me.preferredRole1); setP2(me.preferredRole2); setAvatarUrl(me.avatarUrl);
+    setPositions(me.positions ?? []); setCrewSince(me.crewSince ?? '');
     setStatusText(me.statusText ?? ''); setStatusEmoji(me.statusEmoji ?? ''); setBirthday(me.birthday ?? '');
     setContactShare(!!me.contactShare);
     setParentEmail((me as unknown as { parentEmail?: string }).parentEmail ?? '');
@@ -134,6 +139,7 @@ export default function Profile() {
     try {
       const r = await updateMyProfile({
         avatarUrl: pic, firstName, lastName, year, schoolEmail: email, preferredRole1: p1, preferredRole2: p2,
+        positions, crewSince,
         statusText, statusEmoji, birthday, contactShare, parentEmail, skillsTeach, skillsLearn, privacy,
       });
       await refreshMe();
@@ -162,6 +168,8 @@ export default function Profile() {
           <Field k="Year" v={me.year} />
           <Field k="School email" v={me.email} />
           <Field k="Member type" v={me.memberType} />
+          <Field k="Crew positions" v={me.positions?.join(', ') || null} />
+          <Field k="With the crew since" v={formatMonthYear(me.crewSince ?? '') || null} />
         </div>
       </div>
     );
@@ -183,6 +191,8 @@ export default function Profile() {
             <Field k="Member type" v={me.memberType} />
             <Field k="Assigned roles" v={me.roles.length ? <div className="flex flex-wrap gap-1">{me.roles.map((r) => <Badge key={r} variant="outline">{r}</Badge>)}</div> : null} />
             <Field k="Head of" v={me.headOf.length ? <div className="flex flex-wrap gap-1">{me.headOf.map((r) => <Badge key={r} className="bg-primary/20 text-primary border-primary/30" variant="outline">{r}</Badge>)}</div> : null} />
+            <Field k="Crew positions" v={me.positions.length ? <div className="flex flex-wrap gap-1">{me.positions.map((r) => <Badge key={r} variant="secondary" className="font-normal">{r}</Badge>)}</div> : null} />
+            <Field k="With the crew since" v={me.crewSince ? formatMonthYear(me.crewSince) : null} />
             <Field
               k="Your mentor"
               v={mentor ? (
@@ -262,6 +272,25 @@ export default function Profile() {
             <Label htmlFor="em">School email</Label>
             <Input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             <p className="text-xs text-muted-foreground">Your old address keeps working as a backup if you change this.</p>
+          </div>
+        </div>
+
+        {/* Jacob's idea (Dec 2026): positions are what you actually do, so they
+            are yours to set. Admins still own the official role assignment. */}
+        <div className="border-t pt-5 space-y-4">
+          <div>
+            <h3 className="font-semibold">Crew positions</h3>
+            <p className="text-sm text-muted-foreground">
+              Pick everything you actually do on a show. This is what you do, not what you would like to do, and it shows on your profile card.
+            </p>
+          </div>
+          {roleOptions.length === 0
+            ? <p className="text-sm text-muted-foreground">No positions have been set up yet.</p>
+            : <TagPicker label="Positions" options={roleOptions} value={positions} onChange={setPositions} />}
+          <div className="space-y-1 sm:max-w-xs">
+            <Label htmlFor="since">With the crew since</Label>
+            <Input id="since" type="date" value={crewSince} onChange={(e) => setCrewSince(e.target.value)} max={new Date().toISOString().slice(0, 10)} />
+            <p className="text-xs text-muted-foreground">When you started. Only the month and year show on your card.</p>
           </div>
         </div>
 
@@ -366,8 +395,8 @@ export default function Profile() {
             <p className="text-sm text-muted-foreground">No skills have been set up yet.</p>
           ) : (
             <>
-              <SkillPicker label="Things I can teach" options={skillOptions} value={skillsTeach} onChange={setSkillsTeach} disabled={!skillsEditable && !me.isAdmin} />
-              <SkillPicker label="Things I want to learn" options={skillOptions} value={skillsLearn} onChange={setSkillsLearn} disabled={!skillsEditable && !me.isAdmin} />
+              <TagPicker label="Things I can teach" options={skillOptions} value={skillsTeach} onChange={setSkillsTeach} disabled={!skillsEditable && !me.isAdmin} />
+              <TagPicker label="Things I want to learn" options={skillOptions} value={skillsLearn} onChange={setSkillsLearn} disabled={!skillsEditable && !me.isAdmin} />
             </>
           )}
         </div>
@@ -1571,7 +1600,7 @@ function YourTickets() {
  * toggles it; the chosen ones are sent as an array and the server keeps only
  * real options.
  */
-function SkillPicker({ label, options, value, onChange, disabled }: {
+function TagPicker({ label, options, value, onChange, disabled }: {
   label: string;
   options: string[];
   value: string[];

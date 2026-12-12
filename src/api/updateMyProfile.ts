@@ -2,16 +2,37 @@ import { z } from 'zod';
 import { createEndpoint, ZiteError } from '#backend';
 import { zite } from '#db';
 import { requireMember } from '../lib/server';
-import { YEARS, ROLES } from '../lib/constants';
 import { parsePrivacy, onlyKnownSkills } from '../lib/settings';
 import { readAppSettings } from './getSettings';
 import { isAvatarUrl, AVATAR_URL_MESSAGE } from '../lib/avatarUrl';
+import { syncMemberToSlackLater } from '../../server/slackProfile';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Comma-separated list of every address a member may still sign in with. */
 const parseAlternates = (raw: string | null | undefined) =>
   (raw ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+/**
+ * Keep only values that are still real options, using the admin's spelling so a
+ * stored "lighting" displays as "Lighting". Order follows the member's picks.
+ */
+const canonicalTags = (values: string[], options: string[], max = 20) => {
+  const byLower = new Map(options.map((o) => [o.toLowerCase(), o]));
+  const out: string[] = [];
+  for (const raw of values) {
+    const canon = byLower.get(raw.trim().replace(/\s+/g, ' ').toLowerCase());
+    if (canon && !out.includes(canon)) out.push(canon);
+  }
+  return out.slice(0, max);
+};
+
+/** A real calendar date, not 2026-02-31, and not in the future. */
+const isRealDate = (d: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const t = new Date(`${d}T00:00:00Z`);
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+};
 
 /**
  * Skills are a controlled list now (feedback round 2): the member picks from the
@@ -25,7 +46,7 @@ const parseTags = (raw: string[], options: string[]) =>
   ).slice(0, 20).join(', ');
 
 export default createEndpoint({
-  description: 'Lets a member edit their own name, year, school email and preferred roles. Nothing else.',
+  description: 'Lets a member edit their own name, year, school email, positions, start date and preferred roles. Nothing else.',
   authenticated: true,
   inputSchema: z.object({
     // New rule: only a first initial (max 2 characters) is stored, never a full
@@ -36,6 +57,10 @@ export default createEndpoint({
     schoolEmail: z.string().max(200).optional(),
     preferredRole1: z.string().optional(),
     preferredRole2: z.string().optional(),
+    // What they actually do on a show, picked from the admin-curated role list.
+    positions: z.array(z.string()).max(40).optional(),
+    // When they joined the crew, 'YYYY-MM-DD'. Empty string clears it.
+    crewSince: z.string().max(10).optional(),
     // Profile picture as a link, not an upload: we do not host images. Empty
     // clears it back to the initial-letter fallback.
     avatarUrl: z.string().max(500).optional(),
@@ -63,11 +88,15 @@ export default createEndpoint({
     // requireMember, not actingMember: a preview session must never write.
     const me = await requireMember(context.user.email);
     const record: Record<string, unknown> = {};
+    // App settings are read at most once: the skill options and the curated
+    // role/position lists both need them, and each read is a round trip.
+    let cachedSettings: Awaited<ReturnType<typeof readAppSettings>> | null = null;
+    const settings = async () => (cachedSettings ??= await readAppSettings());
 
     if (input.firstName !== undefined) record.firstName = input.firstName.trim();
     if (input.lastName !== undefined) record.lastName = input.lastName.trim();
     if (input.year !== undefined) {
-      if (!YEARS.includes(input.year)) throw new Error('Pick a year from the list.');
+      if (!(await settings()).lists.years.includes(input.year)) throw new Error('Pick a year from the list.');
       // Staff sits in the same list as the year groups, so without this a
       // member could hand themselves staff standing and change how the app
       // sorts and filters them. Only a crew admin can set it.
@@ -75,11 +104,11 @@ export default createEndpoint({
       record.year = input.year;
     }
     if (input.preferredRole1 !== undefined) {
-      if (input.preferredRole1 && !ROLES.includes(input.preferredRole1)) throw new Error('Pick a role from the list.');
+      if (input.preferredRole1 && !(await settings()).lists.roles.includes(input.preferredRole1)) throw new Error('Pick a role from the list.');
       record.preferredRole1 = input.preferredRole1 || null;
     }
     if (input.preferredRole2 !== undefined) {
-      if (input.preferredRole2 && !ROLES.includes(input.preferredRole2)) throw new Error('Pick a role from the list.');
+      if (input.preferredRole2 && !(await settings()).lists.roles.includes(input.preferredRole2)) throw new Error('Pick a role from the list.');
       record.preferredRole2 = input.preferredRole2 || null;
     }
     const p1 = (input.preferredRole1 ?? me.preferredRole1 ?? '') as string;
@@ -89,6 +118,21 @@ export default createEndpoint({
     // equal was blocked from saving anything. The two-distinct-roles rule only
     // applies to people who actually choose roles.
     if (!me.isAdmin && p1 && p1 === p2) throw new Error('Pick two different roles.');
+
+    // Jacob's idea (Dec 2026): positions are what the member actually does, so
+    // they are theirs to set. The options are the same curated list an admin
+    // maintains for roles, which means adding "Pyro" in Settings is enough.
+    if (input.positions !== undefined) {
+      record.positions = canonicalTags(input.positions, (await settings()).lists.roles);
+    }
+    if (input.crewSince !== undefined) {
+      const d = input.crewSince.trim();
+      if (!d) record.crewSince = null;
+      else if (!isRealDate(d)) throw new Error('Use a real date, like 2024-09-01.');
+      else if (d > new Date().toISOString().slice(0, 10)) throw new Error('Your start date cannot be in the future.');
+      else if (d < '2000-01-01') throw new Error('That start date looks too early, check the year.');
+      else record.crewSince = d;
+    }
 
     if (input.avatarUrl !== undefined) {
       const url = input.avatarUrl.trim();
@@ -122,12 +166,12 @@ export default createEndpoint({
     // only an admin may change them; otherwise keep the chosen labels that are
     // still real options.
     if (input.skillsTeach !== undefined || input.skillsLearn !== undefined) {
-      const settings = await readAppSettings();
-      if (!settings.skillsEditable && !me.isAdmin) {
+      const s = await settings();
+      if (!s.skillsEditable && !me.isAdmin) {
         throw new ZiteError({ code: 'FORBIDDEN', message: 'Skills are managed by a crew admin.' });
       }
-      if (input.skillsTeach !== undefined) record.skillsTeach = parseTags(input.skillsTeach, settings.skillOptions);
-      if (input.skillsLearn !== undefined) record.skillsLearn = parseTags(input.skillsLearn, settings.skillOptions);
+      if (input.skillsTeach !== undefined) record.skillsTeach = parseTags(input.skillsTeach, s.skillOptions);
+      if (input.skillsLearn !== undefined) record.skillsLearn = parseTags(input.skillsLearn, s.skillOptions);
     }
 
     if (input.privacy !== undefined) {
@@ -169,6 +213,9 @@ export default createEndpoint({
     }
 
     await zite.crewMembers.update({ id: me.id, record: record as never });
+    // Jacob's idea (Dec 2026): keep their Slack profile in step. Fire and forget
+    // so a slow or unhappy Slack never delays the save.
+    syncMemberToSlackLater(me.id);
     return { success: true, emailChanged };
   },
 });

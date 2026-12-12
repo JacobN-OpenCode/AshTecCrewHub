@@ -1,0 +1,141 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import {
+  buildProfileFields,
+  encryptSlackToken,
+  decryptSlackToken,
+  matchProfileFields,
+  parseOverrides,
+  type SlackFieldDef,
+} from '../server/slackProfileFields';
+
+const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
+
+const DEFS: SlackFieldDef[] = [
+  { id: 'XfPOS', label: 'Crew positions', type: 'tags' },
+  { id: 'XfYEAR', label: 'Year group', type: 'options_list', possible_values: ['Year 11', 'Year 12', 'Staff'] },
+  { id: 'XfSINCE', label: 'With the crew since', type: 'date' },
+];
+
+const VALUES = { positions: ['Lighting', 'Sound'], year: 'Year 12', crewSince: '2024-09-01' };
+
+test('Slack fields are recognised by their label, not by a hard-coded id', () => {
+  const matched = matchProfileFields(DEFS);
+  assert.equal(matched.positions?.id, 'XfPOS');
+  assert.equal(matched.year?.id, 'XfYEAR');
+  assert.equal(matched.crewSince?.id, 'XfSINCE');
+});
+
+test('a "start date" field wins for the start date before the year pattern sees it', () => {
+  const defs: SlackFieldDef[] = [
+    { id: 'XfD', label: 'Start date', type: 'date' },
+    { id: 'XfY', label: 'Year group', type: 'text' },
+  ];
+  const matched = matchProfileFields(defs);
+  assert.equal(matched.crewSince?.id, 'XfD');
+  assert.equal(matched.year?.id, 'XfY');
+});
+
+test('a custom "Joined AshTec On:" beats Slack\'s native Start Date', () => {
+  const defs: SlackFieldDef[] = [
+    { id: 'XfNATIVE', label: 'Start Date', type: 'date' },
+    { id: 'XfOURS', label: 'Joined AshTec On:', type: 'date' },
+    { id: 'XfNATIVE2', label: 'Cost Center', type: 'text' },
+  ];
+  const matched = matchProfileFields(defs);
+  assert.equal(matched.crewSince?.id, 'XfOURS', 'the field the crew owns wins');
+});
+
+test('a workspace "Department" field is used for positions', () => {
+  const defs: SlackFieldDef[] = [{ id: 'XfDEPT', label: 'AshTec Department', type: 'text' }];
+  const matched = matchProfileFields(defs);
+  assert.equal(matched.positions?.id, 'XfDEPT');
+});
+
+test('a differently-named workspace field can be mapped with SLACK_PROFILE_MAP', () => {
+  const defs: SlackFieldDef[] = [{ id: 'XfX', label: 'Skills / dept', type: 'text' }];
+  const matched = matchProfileFields(defs, { positions: 'Skills / dept' });
+  assert.equal(matched.positions?.id, 'XfX');
+});
+
+test('values are shaped for the field type Slack declared', () => {
+  const fields = buildProfileFields(DEFS, VALUES)!;
+  assert.deepEqual(fields.XfPOS, { value: ['Lighting', 'Sound'], alt: '' }, 'tags take an array');
+  assert.equal(fields.XfYEAR.value, 'Year 12');
+  assert.equal(fields.XfSINCE.value, '2024-09-01', 'date is the raw day');
+});
+
+test('an options_list never gets a value it does not offer', () => {
+  const defs: SlackFieldDef[] = [{ id: 'XfY', label: 'Year group', type: 'options_list', possible_values: ['Year 12'] }];
+  const ok = buildProfileFields(defs, { ...VALUES, year: 'Year 12' })!;
+  assert.equal(ok.XfY.value, 'Year 12');
+  const bad = buildProfileFields(defs, { ...VALUES, year: 'Year 99' });
+  assert.equal(bad, null, 'no valid option means no write at all');
+});
+
+test('a text field gets positions joined, not an array', () => {
+  const defs: SlackFieldDef[] = [{ id: 'XfP', label: 'Positions', type: 'text' }];
+  const fields = buildProfileFields(defs, VALUES)!;
+  assert.equal(fields.XfP.value, 'Lighting, Sound');
+});
+
+test('empty values mean nothing to write', () => {
+  assert.equal(buildProfileFields(DEFS, { positions: [], year: '', crewSince: '' }), null);
+  assert.equal(buildProfileFields([], VALUES), null);
+});
+
+test('SLACK_PROFILE_MAP survives rubbish', () => {
+  assert.deepEqual(parseOverrides('not json'), {});
+  assert.deepEqual(parseOverrides('{"year":"Year"}'), { year: 'Year' });
+  assert.deepEqual(parseOverrides('{"nope":"x"}'), {});
+});
+
+test('a stored Slack user token round-trips through AES-256-GCM', () => {
+  const old = process.env.SLACK_TOKEN_KEY;
+  process.env.SLACK_TOKEN_KEY = randomBytes(32).toString('base64');
+  try {
+    const blob = encryptSlackToken('xoxp-123-secret')!;
+    assert.match(blob, /^v1\./);
+    assert.ok(!blob.includes('secret'), 'the token must not be readable in the stored blob');
+    assert.equal(decryptSlackToken(blob), 'xoxp-123-secret');
+    const parts = blob.split('.');
+    parts[3] = (parts[3][0] === 'A' ? 'B' : 'A') + parts[3].slice(1);
+    assert.equal(decryptSlackToken(parts.join('.')), null, 'a tampered blob is rejected');
+  } finally {
+    if (old === undefined) delete process.env.SLACK_TOKEN_KEY;
+    else process.env.SLACK_TOKEN_KEY = old;
+  }
+});
+
+test('without SLACK_TOKEN_KEY no token is stored at all', () => {
+  const old = process.env.SLACK_TOKEN_KEY;
+  delete process.env.SLACK_TOKEN_KEY;
+  try {
+    assert.equal(encryptSlackToken('xoxp-1'), null);
+  } finally {
+    if (old !== undefined) process.env.SLACK_TOKEN_KEY = old;
+  }
+});
+
+test('both profile save paths push the change to Slack', () => {
+  for (const file of ['src/api/updateMyProfile.ts', 'src/api/adminSaveMember.ts']) {
+    assert.match(read(file), /syncMemberToSlackLater\(/, `${file} must sync after saving`);
+  }
+});
+
+test('Slack sign-in asks for profile write and stores the link', () => {
+  const src = read('server/slackAuth.ts');
+  assert.match(src, /users\.profile:write/, 'the OAuth user scope must allow profile writes');
+  assert.match(src, /storeSlackLink\(/, 'the callback must remember the Slack account');
+  assert.match(src, /syncMemberToSlack\(/, 'the callback should sync straight away');
+});
+
+test('the schema keeps the Slack link on the member, encrypted', () => {
+  const sql = read('server/db/schema.sql');
+  for (const col of ['slackUserId', 'slackTeamId', 'slackTokenEnc', 'slackLinkedAt']) {
+    assert.match(sql, new RegExp(`ADD COLUMN IF NOT EXISTS "${col}"`), `${col} must be added`);
+  }
+});

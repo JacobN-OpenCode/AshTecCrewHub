@@ -17,14 +17,26 @@ export type Track = {
 
 export const OPENCODE_STATUS = {
   /** When this board was last written by the assistant. */
-  updated: '2026-10-17',
+  updated: '2026-12-12',
   /** One line on the assistant's current focus. */
   headline:
-    'The big /feedback/2 response is shipped, and round two of the settings work is going out: cards-or-lists everywhere, far more control in ATCMS settings, and the leaderboard removed.',
+    'Profile fields the crew actually wanted: what you do on a show, and when you started. Plus two new doors into the hub — Slack sign-in, and a Slack profile that keeps itself in step.',
   /** What is being touched right now. */
-  now: 'A full security pass: sign-in links fixed, the sign-in request rate-limited, admin email addresses no longer published, and a dependency upgrade. Plus one public header across the site and a credits dialog.',
+  now: 'Crew positions and the start date are built and tested; Slack sign-in and the Slack profile sync are written but dormant until the ASHTec Slack app credentials go into the server .env.',
   /** The roadmap being worked through. */
   tracks: [
+    {
+      state: 'active',
+      title: 'Crew positions and the start date',
+      detail:
+        'Settings now has a multi-select for what you actually do (Stage Left, Lighting, Sound and whatever else an admin adds) and a start date. Both show on your profile card, and an admin can set them for someone who never opened Settings.',
+    },
+    {
+      state: 'active',
+      title: 'Sign in with Slack, and a Slack profile that keeps up',
+      detail:
+        'A second door next to the email link. Signing in with the ASHTec Slack workspace links your account, and from then on saving your profile pushes your positions, year and start date into your Slack profile fields. Each person writes only their own Slack profile, so no admin token or paid plan is needed. Dormant until the Slack app is installed and the credentials are in .env.',
+    },
     {
       state: 'done',
       title: 'The cat is the app icon',
