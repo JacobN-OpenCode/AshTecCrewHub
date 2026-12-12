@@ -5,7 +5,7 @@ export const SCHOOL = 'Ashford School Tech Crew';
 export const WHATSAPP_COMMUNITY_URL = 'https://chat.whatsapp.com/JhA4KCg171A0iabtZEshFv';
 
 /** The workspace whose Slack accounts can be linked (Jacob's idea, Dec 2026). */
-export const SLACK_WORKSPACE_DOMAIN = 'ashtec';
+export const SLACK_WORKSPACE_DOMAIN = 'ashtec-workspace';
 
 export const ROLES = ['Stage Left', 'Stage Right', 'Microphone Management', 'Lighting', 'Sound', 'Follow Spot'];
 export const YEARS = ['Year 7', 'Year 8', 'Year 9', 'Year 10', 'Year 11', 'Year 12', 'Year 13', 'Staff'];
